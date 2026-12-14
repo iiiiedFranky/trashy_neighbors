@@ -1,0 +1,10 @@
+project_id = "trashy-neighbors"
+
+[functions.start-stripe-identity]
+verify_jwt = true
+
+[functions.stripe-identity-webhook]
+verify_jwt = false
+
+[functions.redact-stale-identity-sessions]
+verify_jwt = false

@@ -48,12 +48,55 @@ See the [Expo environment setup guide](https://docs.expo.dev/versions/v58.0.0/ge
    npm run web
    ```
 
+## GPS location and future identity verification
+
+The current account flow offers a one-time GPS location check. With the user's foreground
+permission, the app records the device's current coordinates, reported accuracy, and capture time
+in the authenticated user's `account_locations` row. Row-level security lets users access only
+their own coordinates. The app does not show precise coordinates to other neighbors.
+
+GPS indicates the device's location at the time of capture; it does not verify a person's identity
+or prove that they live at that address. The location check is not a substitute for identity or
+residence verification. Do not enable identity- or residence-dependent features based only on GPS.
+
+The Stripe Identity implementation remains in the codebase but its UI is disabled until a future
+release. It is intended to use Stripe-hosted document and selfie verification. Government ID and
+selfie images are not stored in Supabase.
+
+Before testing GPS location capture:
+
+1. Apply `supabase/migrations/20261212000000_account_gps_locations.sql` to enable private GPS
+   location storage.
+
+The Stripe UI is intentionally disabled. To prepare the future Stripe flow:
+
+1. Enable Stripe Identity for your Stripe account and configure
+   document verification with matching-selfie checks.
+2. Set `STRIPE_SECRET_KEY` and `STRIPE_IDENTITY_WEBHOOK_SECRET` as Supabase Edge Function secrets.
+   Never add either value to `.env`, the app bundle, or an `EXPO_PUBLIC_` variable.
+3. Apply `supabase/migrations/20261210000000_identity_verifications.sql` and deploy the three Edge Functions in
+   `supabase/functions/`.
+4. Configure Stripe to send `identity.verification_session.verified` and
+   `identity.verification_session.requires_input` events to the deployed
+   `stripe-identity-webhook` function.
+5. In Supabase Vault, create secrets named `trashy_neighbors_project_url` and
+   `trashy_neighbors_edge_secret_key` containing your project URL and a Supabase secret API key.
+   Then run `supabase/setup_identity_redaction_cron.sql` to schedule cleanup hourly.
+
+The webhook starts Stripe data redaction after a completed or failed check. The scheduled job
+expires unfinished sessions after 36 hours and requests redaction. Stripe documents that redaction
+can take up to four days; monitor webhook and scheduled-job failures to keep the seven-day deletion
+target. Identity verification is kept separate from residence verification: Stripe address checks
+are invite-only, so the app does not mark a residence as verified based on an ID check alone. Do
+not enable listings or address disclosure based only on the identity status.
+
 ## Project structure
 
 - `src/app/` — Expo Router screens and layouts
 - `src/components/` — shared UI components
 - `src/hooks/` — shared hooks
 - `lib/` — service integrations, including Supabase
+- `supabase/` — database migrations and Edge Functions
 
 ## Checks
 
