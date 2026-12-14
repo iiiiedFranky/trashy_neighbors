@@ -85,6 +85,11 @@ export default function CreateProfileScreen() {
         setMessage(result.error.message);
       } else if (mode === 'sign-up' && !result.data.session) {
         setMessage('Check your email to confirm your account, then sign in.');
+      } else if (
+        result.data.session &&
+        !result.data.session.user.email_confirmed_at
+      ) {
+        setMessage('Confirm your email before continuing with profile setup.');
       } else if (result.data.session) {
         router.replace('/verify');
       }
@@ -131,8 +136,8 @@ export default function CreateProfileScreen() {
           <Text style={styles.eyebrow}>TRASHY NEIGHBORS</Text>
           <Text style={styles.title}>Create your profile</Text>
           <Text style={styles.subtitle}>
-            Create an account to continue. We’ll ask you to verify your identity
-            before you can connect with nearby neighbors.
+            Confirm your email and save your current GPS location to set up your
+            profile. Identity verification may be added in a future release.
           </Text>
 
           {!supabase ? (
@@ -147,17 +152,29 @@ export default function CreateProfileScreen() {
             <Text style={styles.body}>Restoring your account…</Text>
           ) : session ? (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Welcome back</Text>
-              <Text style={styles.body}>{session.user.email}</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/verify')}
-                style={styles.primaryButton}
-              >
-                <Text style={styles.primaryButtonText}>
-                  Continue to identity verification
-                </Text>
-              </Pressable>
+              {session.user.email_confirmed_at ? (
+                <>
+                  <Text style={styles.cardTitle}>Welcome back</Text>
+                  <Text style={styles.body}>{session.user.email}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/verify')}
+                    style={styles.primaryButton}
+                  >
+                    <Text style={styles.primaryButtonText}>
+                      Set up your profile
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.cardTitle}>Confirm your email</Text>
+                  <Text style={styles.body}>
+                    Check {session.user.email} for the confirmation link. After
+                    confirming, sign in again to continue profile setup.
+                  </Text>
+                </>
+              )}
               <Pressable
                 accessibilityRole="button"
                 onPress={signOut}
@@ -243,7 +260,7 @@ export default function CreateProfileScreen() {
             </Text>
           )}
           <Text style={styles.privacy}>
-            Your exact address and identity documents are not shown to other
+            Your precise GPS location is private and is not shown to other
             neighbors.
           </Text>
         </ScrollView>

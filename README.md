@@ -50,14 +50,17 @@ See the [Expo environment setup guide](https://docs.expo.dev/versions/v58.0.0/ge
 
 ## GPS location and future identity verification
 
-The current account flow offers a one-time GPS location check. With the user's foreground
-permission, the app records the device's current coordinates, reported accuracy, and capture time
-in the authenticated user's `account_locations` row. Row-level security lets users access only
-their own coordinates. The app does not show precise coordinates to other neighbors.
+The profile setup flow requires a confirmed email and a saved one-time GPS location. Enable email
+confirmation in Supabase Auth so unconfirmed users cannot sign in and continue. With the user's
+foreground location permission, the app records the device's current coordinates, reported
+accuracy, and capture time in the authenticated user's `account_locations` row. Row-level security
+lets users access only their own coordinates. The app does not show precise coordinates to other
+neighbors.
 
 GPS indicates the device's location at the time of capture; it does not verify a person's identity
 or prove that they live at that address. The location check is not a substitute for identity or
-residence verification. Do not enable identity- or residence-dependent features based only on GPS.
+residence verification. The identity and residence status UI is disabled for now. Do not enable
+identity- or residence-dependent features based only on email confirmation and GPS.
 
 The Stripe Identity implementation remains in the codebase but its UI is disabled until a future
 release. It is intended to use Stripe-hosted document and selfie verification. Government ID and
@@ -67,6 +70,7 @@ Before testing GPS location capture:
 
 1. Apply `supabase/migrations/20261212000000_account_gps_locations.sql` to enable private GPS
    location storage.
+2. Confirm email verification is enabled in the Supabase Auth settings.
 
 The Stripe UI is intentionally disabled. To prepare the future Stripe flow:
 

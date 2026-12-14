@@ -62,15 +62,16 @@ export default function HomeTab() {
         ) : session ? (
           <>
             <Text style={styles.body}>
-              Set your profile location now. Identity verification will be
-              available in a future release.
+              Confirm your email and save your current GPS location to finish
+              setting up your profile. Identity verification is planned for a
+              future release.
             </Text>
             <Link href="/verify" asChild>
               <Pressable
                 accessibilityRole="button"
                 style={styles.primaryButton}>
                 <Text style={styles.primaryButtonText}>
-                  Continue to verification
+                  Set up your profile
                 </Text>
               </Pressable>
             </Link>

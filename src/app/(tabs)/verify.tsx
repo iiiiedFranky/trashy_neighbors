@@ -8,18 +8,12 @@ import type { Session } from '@supabase/supabase-js';
 
 import { supabase } from '../../../lib/supabase';
 
-type IdentityStatus = 'not_started' | 'pending' | 'verified' | 'needs_retry';
-type ResidenceStatus = 'not_verified' | 'pending' | 'verified';
 type LocationStatus = 'not_started' | 'captured';
 
 const STRIPE_IDENTITY_ENABLED = false;
 
 export default function VerifyScreen() {
   const [session, setSession] = useState<Session | null>(null);
-  const [identityStatus, setIdentityStatus] =
-    useState<IdentityStatus>('not_started');
-  const [residenceStatus, setResidenceStatus] =
-    useState<ResidenceStatus>('not_verified');
   const [locationStatus, setLocationStatus] =
     useState<LocationStatus>('not_started');
   const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
@@ -34,38 +28,10 @@ export default function VerifyScreen() {
     }
 
     try {
-      const [identityResult, locationResult] = await Promise.all([
-        supabase
-          .from('identity_verifications')
-          .select('identity_status, residence_status')
-          .maybeSingle(),
-        supabase.from('account_locations').select('accuracy_meters').maybeSingle(),
-      ]);
-
-      if (identityResult.error) {
-        setMessage('Could not load verification status. Please try again.');
-        setIdentityStatus('not_started');
-        setResidenceStatus('not_verified');
-      } else if (identityResult.data) {
-        if (
-          identityResult.data.identity_status === 'not_started' ||
-          identityResult.data.identity_status === 'pending' ||
-          identityResult.data.identity_status === 'verified' ||
-          identityResult.data.identity_status === 'needs_retry'
-        ) {
-          setIdentityStatus(identityResult.data.identity_status);
-        }
-        if (
-          identityResult.data.residence_status === 'not_verified' ||
-          identityResult.data.residence_status === 'pending' ||
-          identityResult.data.residence_status === 'verified'
-        ) {
-          setResidenceStatus(identityResult.data.residence_status);
-        }
-      } else {
-        setIdentityStatus('not_started');
-        setResidenceStatus('not_verified');
-      }
+      const locationResult = await supabase
+        .from('account_locations')
+        .select('accuracy_meters')
+        .maybeSingle();
 
       if (locationResult.error) {
         setMessage('Could not load your saved location. Please try again.');
@@ -101,8 +67,6 @@ export default function VerifyScreen() {
       if (nextSession) {
         void refreshStatus();
       } else {
-        setIdentityStatus('not_started');
-        setResidenceStatus('not_verified');
         setLocationStatus('not_started');
         setLocationAccuracy(null);
       }
@@ -139,6 +103,11 @@ export default function VerifyScreen() {
 
   async function captureLocation() {
     if (!supabase || !session) {
+      return;
+    }
+
+    if (!session.user.email_confirmed_at) {
+      setMessage('Confirm your email before saving your profile location.');
       return;
     }
 
@@ -217,7 +186,7 @@ export default function VerifyScreen() {
       }
 
       if (data?.identityStatus === 'verified') {
-        setIdentityStatus('verified');
+        await refreshStatus();
         return;
       }
 
@@ -242,17 +211,9 @@ export default function VerifyScreen() {
     }
   }
 
-  const identityLabel: Record<IdentityStatus, string> = {
-    not_started: 'Not started',
-    pending: 'In progress',
-    verified: 'Verified',
-    needs_retry: 'Action required',
-  };
-  const residenceLabel: Record<ResidenceStatus, string> = {
-    not_verified: 'Not verified',
-    pending: 'In progress',
-    verified: 'Verified',
-  };
+  const emailConfirmed = Boolean(session?.user.email_confirmed_at);
+  const profileSetupComplete =
+    emailConfirmed && locationStatus === 'captured';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -260,8 +221,9 @@ export default function VerifyScreen() {
         <Text style={styles.eyebrow}>ACCOUNT SAFETY</Text>
         <Text style={styles.title}>Set your profile location</Text>
         <Text style={styles.subtitle}>
-          Choose a location check now. You can use GPS to save your current
-          device location. Stripe identity verification will be available later.
+          Confirm your email and save your current GPS location to finish
+          setting up your profile. Identity verification will be available
+          later.
         </Text>
 
         {!supabase ? (
@@ -272,12 +234,12 @@ export default function VerifyScreen() {
             </Text>
           </View>
         ) : loading ? (
-          <Text style={styles.body}>Loading your verification status…</Text>
+          <Text style={styles.body}>Loading your profile setup…</Text>
         ) : !session ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Sign in to continue</Text>
             <Text style={styles.body}>
-              Identity checks are linked securely to your account.
+              Sign in with a confirmed email to set up your profile.
             </Text>
             <Pressable
               onPress={() => router.replace('/')}
@@ -290,12 +252,21 @@ export default function VerifyScreen() {
           <>
             <View style={styles.card}>
               <Text style={styles.cardTitle}>GPS location check</Text>
+              <StatusRow
+                label="Email"
+                value={emailConfirmed ? 'Confirmed' : 'Confirmation required'}
+              />
               <Text style={styles.body}>
                 Save a one-time GPS location to your account. Your precise
                 coordinates are private and are not shown to other neighbors.
                 GPS only indicates where your device was; it does not prove
                 identity or residence.
               </Text>
+              {!emailConfirmed && (
+                <Text style={styles.body}>
+                  Confirm your email before saving a profile location.
+                </Text>
+              )}
               <StatusRow
                 label="Profile location"
                 value={
@@ -308,15 +279,20 @@ export default function VerifyScreen() {
               />
               <Pressable
                 accessibilityRole="button"
-                disabled={locationBusy}
+                accessibilityState={{
+                  disabled: locationBusy || !emailConfirmed,
+                }}
+                disabled={locationBusy || !emailConfirmed}
                 onPress={captureLocation}
                 style={[
                   styles.primaryButton,
-                  locationBusy && styles.disabledButton,
+                  (locationBusy || !emailConfirmed) && styles.disabledButton,
                 ]}
               >
                 <Text style={styles.primaryButtonText}>
-                  {locationBusy
+                  {!emailConfirmed
+                    ? 'Confirm email to continue'
+                    : locationBusy
                     ? 'Getting your location…'
                     : locationStatus === 'captured'
                       ? 'Update GPS location'
@@ -351,33 +327,33 @@ export default function VerifyScreen() {
               </Pressable>
             </View>
 
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Verification status</Text>
-              <StatusRow
-                label="Identity check"
-                value={identityLabel[identityStatus]}
-              />
-              <StatusRow
-                label="Residence check"
-                value={residenceLabel[residenceStatus]}
-              />
-              <Text style={styles.body}>
-                GPS location is separate from identity or residence
-                verification. Saving a location does not mark either as
-                verified.
+            <View style={[styles.card, styles.disabledCard]}>
+              <Text style={[styles.cardTitle, styles.disabledText]}>
+                Verification status — coming later
+              </Text>
+              <Text style={[styles.body, styles.disabledText]}>
+                Identity and residence verification are not active yet. For
+                now, profile setup requires a confirmed email and a saved GPS
+                location. GPS does not prove identity or residence.
               </Text>
               <Pressable
                 accessibilityRole="button"
-                disabled={locationBusy}
-                onPress={refreshStatus}
-                style={styles.secondaryButton}
+                accessibilityState={{ disabled: true }}
+                disabled
+                style={[styles.secondaryButton, styles.disabledButton]}
               >
-                <Text style={styles.secondaryButtonText}>Refresh status</Text>
+                <Text style={styles.disabledButtonText}>Unavailable</Text>
               </Pressable>
             </View>
+            {profileSetupComplete && (
+              <Text style={styles.setupComplete}>
+                Profile setup complete — your email is confirmed and GPS
+                location is saved.
+              </Text>
+            )}
             <Text style={styles.privacy}>
-              Your exact address and verification documents are not shown to
-              other neighbors.
+              Your precise GPS location is private and is not shown to other
+              neighbors.
             </Text>
           </>
         )}
@@ -481,6 +457,20 @@ const styles = StyleSheet.create({
   },
   disabledButton: {
     opacity: 0.55,
+  },
+  disabledCard: {
+    backgroundColor: '#F0F1EE',
+    borderColor: '#D8DCD6',
+  },
+  disabledText: {
+    color: '#7B827D',
+  },
+  setupComplete: {
+    color: '#315E3C',
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 22,
+    textAlign: 'center',
   },
   secondaryButton: {
     alignItems: 'center',
