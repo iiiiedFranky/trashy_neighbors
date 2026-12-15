@@ -155,6 +155,7 @@ export default function VerifyScreen() {
 
       setLocationStatus('captured');
       setLocationAccuracy(position.coords.accuracy);
+      router.replace('/profile-details');
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -212,9 +213,6 @@ export default function VerifyScreen() {
   }
 
   const emailConfirmed = Boolean(session?.user.email_confirmed_at);
-  const profileSetupComplete =
-    emailConfirmed && locationStatus === 'captured';
-
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -299,6 +297,17 @@ export default function VerifyScreen() {
                       : 'Use my current location'}
                 </Text>
               </Pressable>
+              {locationStatus === 'captured' && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.replace('/profile-details')}
+                  style={styles.secondaryButton}
+                >
+                  <Text style={styles.secondaryButtonText}>
+                    Continue to profile preferences
+                  </Text>
+                </Pressable>
+              )}
             </View>
 
             <View style={styles.card}>
@@ -345,12 +354,6 @@ export default function VerifyScreen() {
                 <Text style={styles.disabledButtonText}>Unavailable</Text>
               </Pressable>
             </View>
-            {profileSetupComplete && (
-              <Text style={styles.setupComplete}>
-                Profile setup complete — your email is confirmed and GPS
-                location is saved.
-              </Text>
-            )}
             <Text style={styles.privacy}>
               Your precise GPS location is private and is not shown to other
               neighbors.
@@ -464,13 +467,6 @@ const styles = StyleSheet.create({
   },
   disabledText: {
     color: '#7B827D',
-  },
-  setupComplete: {
-    color: '#315E3C',
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 22,
-    textAlign: 'center',
   },
   secondaryButton: {
     alignItems: 'center',

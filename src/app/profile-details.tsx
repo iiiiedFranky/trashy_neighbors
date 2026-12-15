@@ -1,0 +1,538 @@
+import Slider from '@react-native-community/slider';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { Session } from '@supabase/supabase-js';
+
+import { BinSettings } from '@/components/bin-settings';
+import { RadiusNeighborhoodMap } from '@/components/radius-neighborhood-map';
+import { supabase } from '../../lib/supabase';
+import {
+  BIN_CATALOG,
+  DEFAULT_SEARCH_RADIUS_MILES,
+  MAX_SEARCH_RADIUS_MILES,
+  MIN_SEARCH_RADIUS_MILES,
+  normalizeBinRules,
+  SEARCH_RADIUS_STEP_MILES,
+  type BinId,
+  type BinRuleSelection,
+  type BinRules,
+  isBinId,
+} from '../../lib/profile-options';
+
+function normalizeRadius(value: number) {
+  const stepped =
+    Math.round(value / SEARCH_RADIUS_STEP_MILES) * SEARCH_RADIUS_STEP_MILES;
+  return Number(
+    Math.min(
+      MAX_SEARCH_RADIUS_MILES,
+      Math.max(MIN_SEARCH_RADIUS_MILES, stepped),
+    ).toFixed(2),
+  );
+}
+
+function parseEnabledBins(value: unknown): BinId[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(isBinId);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export default function ProfileDetailsScreen() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
+  const [settingsLoading, setSettingsLoading] = useState(Boolean(supabase));
+  const [saving, setSaving] = useState(false);
+  const [radiusMiles, setRadiusMiles] = useState(DEFAULT_SEARCH_RADIUS_MILES);
+  const [enabledBins, setEnabledBins] = useState<BinId[]>([]);
+  const [binRules, setBinRules] = useState<BinRules>(
+    normalizeBinRules(undefined),
+  );
+  const [message, setMessage] = useState('');
+  const [profileLoadError, setProfileLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) {
+      return;
+    }
+
+    let active = true;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) {
+        return;
+      }
+      setSession(nextSession);
+      setAuthLoading(false);
+      setSettingsLoading(Boolean(nextSession?.user.email_confirmed_at));
+    });
+
+    supabase.auth.getSession().then(
+      ({ data, error }) => {
+        if (!active) {
+          return;
+        }
+        if (error) {
+          setMessage('Could not restore your sign-in. Please sign in again.');
+        }
+        setSession(data.session);
+        setAuthLoading(false);
+        setSettingsLoading(Boolean(data.session?.user.email_confirmed_at));
+      },
+      () => {
+        if (active) {
+          setMessage('Could not restore your sign-in. Please sign in again.');
+          setAuthLoading(false);
+          setSettingsLoading(false);
+        }
+      },
+    );
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const userId = session?.user.id;
+  const emailConfirmed = Boolean(session?.user.email_confirmed_at);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !userId || !emailConfirmed) {
+      return;
+    }
+
+    let active = true;
+
+    async function loadSettings(
+      client: NonNullable<typeof supabase>,
+    ) {
+      try {
+        const [locationResult, profileResult] = await Promise.all([
+          client
+            .from('account_locations')
+            .select('user_id')
+            .maybeSingle(),
+          client
+            .from('neighbor_profiles')
+            .select('search_radius_miles, enabled_bins, bin_rules')
+            .maybeSingle(),
+        ]);
+
+        if (!active) {
+          return;
+        }
+        if (locationResult.error) {
+          throw new Error(
+            'Could not verify your saved GPS location. Return to location setup and try again.',
+          );
+        }
+        if (!locationResult.data) {
+          router.replace('/verify');
+          return;
+        }
+        if (profileResult.error) {
+          if (
+            profileResult.error.code === 'PGRST205' ||
+            profileResult.error.code === '42P01'
+          ) {
+            throw new Error(
+              'Profile preferences storage is not set up yet. Apply the neighbor profile preferences migration in Supabase, then try again.',
+            );
+          }
+          throw new Error(
+            `Could not load your profile preferences (${profileResult.error.code}): ${profileResult.error.message}`,
+          );
+        }
+
+        const profile = profileResult.data as unknown;
+        if (isRecord(profile)) {
+          if (
+            typeof profile.search_radius_miles === 'number' ||
+            typeof profile.search_radius_miles === 'string'
+          ) {
+            const storedRadius = Number(profile.search_radius_miles);
+            if (Number.isFinite(storedRadius)) {
+              setRadiusMiles(normalizeRadius(storedRadius));
+            }
+          }
+          setEnabledBins(parseEnabledBins(profile.enabled_bins));
+          setBinRules(normalizeBinRules(profile.bin_rules));
+        } else {
+          setRadiusMiles(DEFAULT_SEARCH_RADIUS_MILES);
+          setEnabledBins([]);
+          setBinRules(normalizeBinRules(undefined));
+        }
+        setProfileLoadError('');
+        setMessage('');
+        setSaved(false);
+      } catch (error) {
+        if (active) {
+          setProfileLoadError(
+            error instanceof Error
+              ? error.message
+              : 'Could not load your profile preferences.',
+          );
+        }
+      } finally {
+        if (active) {
+          setSettingsLoading(false);
+        }
+      }
+    }
+
+    void loadSettings(client);
+    return () => {
+      active = false;
+    };
+  }, [emailConfirmed, loadAttempt, userId]);
+
+  function retryProfileLoad() {
+    setSettingsLoading(true);
+    setProfileLoadError('');
+    setLoadAttempt((current) => current + 1);
+  }
+
+  function toggleBin(binId: BinId) {
+    setSaved(false);
+    setEnabledBins((current) =>
+      current.includes(binId)
+        ? current.filter((id) => id !== binId)
+        : [...current, binId],
+    );
+  }
+
+  function updateBinRules(binId: BinId, selection: BinRuleSelection) {
+    setSaved(false);
+    setBinRules((current) => ({ ...current, [binId]: selection }));
+  }
+
+  async function saveProfile() {
+    if (!supabase || !session) {
+      return;
+    }
+    if (!session.user.email_confirmed_at) {
+      setMessage('Confirm your email before saving profile preferences.');
+      return;
+    }
+    if (enabledBins.length === 0) {
+      setMessage('Choose at least one bin type available at your location.');
+      return;
+    }
+    const binWithoutAcceptedItems = BIN_CATALOG.find(
+      (bin) =>
+        enabledBins.includes(bin.id) &&
+        binRules[bin.id].accepted.length === 0,
+    );
+    if (binWithoutAcceptedItems) {
+      setMessage(
+        `Choose at least one accepted item for your ${binWithoutAcceptedItems.label.toLowerCase()} bin.`,
+      );
+      return;
+    }
+
+    setSaving(true);
+    setMessage('');
+    setSaved(false);
+    try {
+      const { error } = await supabase.from('neighbor_profiles').upsert(
+        {
+          user_id: session.user.id,
+          search_radius_miles: radiusMiles,
+          enabled_bins: enabledBins,
+          bin_rules: binRules,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' },
+      );
+
+      if (error) {
+        if (error.code === 'PGRST205' || error.code === '42P01') {
+          throw new Error(
+            'Profile preferences storage is not set up yet. Apply the neighbor profile preferences migration in Supabase, then try again.',
+          );
+        }
+        throw new Error(
+          `Could not save your profile preferences (${error.code}): ${error.message}`,
+        );
+      }
+
+      setSaved(true);
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Could not save your profile preferences.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const ready = !authLoading && !settingsLoading;
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.eyebrow}>PROFILE SETUP</Text>
+        <Text style={styles.title}>Set your neighborhood preferences</Text>
+        <Text style={styles.subtitle}>
+          Choose how far you want to look and tell neighbors which materials
+          your available bins accept.
+        </Text>
+
+        {!supabase ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Supabase setup required</Text>
+            <Text style={styles.body}>
+              Configure the Supabase project in your local .env file.
+            </Text>
+          </View>
+        ) : !ready ? (
+          <Text style={styles.body}>Loading your profile settings…</Text>
+        ) : !session ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Sign in to continue</Text>
+            <Text style={styles.body}>
+              Sign in with a confirmed email and saved GPS location to set up
+              your profile.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.replace('/create-profile')}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>Go to sign in</Text>
+            </Pressable>
+          </View>
+        ) : !emailConfirmed ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Confirm your email first</Text>
+            <Text style={styles.body}>
+              Confirm your email, then sign in again before setting profile
+              preferences.
+            </Text>
+          </View>
+        ) : profileLoadError.length > 0 ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={styles.message}>
+              {profileLoadError}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={retryProfileLoad}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Your search radius</Text>
+              <Text style={styles.radiusValue}>
+                {radiusMiles.toFixed(2)} miles
+              </Text>
+              <RadiusNeighborhoodMap radiusMiles={radiusMiles} />
+              <Slider
+                accessibilityLabel="Maximum distance to look for neighbors"
+                accessibilityValue={{
+                  min: MIN_SEARCH_RADIUS_MILES,
+                  max: MAX_SEARCH_RADIUS_MILES,
+                  now: radiusMiles,
+                }}
+                maximumTrackTintColor="#D6DED3"
+                maximumValue={MAX_SEARCH_RADIUS_MILES}
+                minimumTrackTintColor="#315E3C"
+                minimumValue={MIN_SEARCH_RADIUS_MILES}
+                onValueChange={(value) => {
+                  setRadiusMiles(normalizeRadius(value));
+                  setSaved(false);
+                }}
+                step={SEARCH_RADIUS_STEP_MILES}
+                style={styles.slider}
+                thumbTintColor="#315E3C"
+                value={radiusMiles}
+              />
+              <View style={styles.radiusLabels}>
+                <Text style={styles.radiusLabel}>
+                  {MIN_SEARCH_RADIUS_MILES.toFixed(2)} mi
+                </Text>
+                <Text style={styles.radiusLabel}>
+                  {MAX_SEARCH_RADIUS_MILES.toFixed(2)} mi
+                </Text>
+              </View>
+              <Text style={styles.helper}>
+                The house markers are illustrative and do not show actual
+                neighbors.
+              </Text>
+            </View>
+
+            <View style={styles.sectionHeading}>
+              <Text style={styles.cardTitle}>Bins available at your location</Text>
+              <Text style={styles.body}>
+                Select each bin you can share. Choose accepted items for every
+                bin you enable.
+              </Text>
+            </View>
+
+            {BIN_CATALOG.map((bin) => (
+              <BinSettings
+                key={bin.id}
+                bin={bin}
+                enabled={enabledBins.includes(bin.id)}
+                selection={binRules[bin.id]}
+                onToggleEnabled={() => toggleBin(bin.id)}
+                onSelectionChange={(selection) =>
+                  updateBinRules(bin.id, selection)
+                }
+              />
+            ))}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={saving}
+              onPress={saveProfile}
+              style={[
+                styles.primaryButton,
+                saving && styles.disabledButton,
+              ]}
+            >
+              <Text style={styles.primaryButtonText}>
+                {saving ? 'Saving profile…' : 'Save profile preferences'}
+              </Text>
+            </Pressable>
+            {saved && (
+              <Text style={styles.success}>
+                Your profile preferences have been saved.
+              </Text>
+            )}
+          </>
+        )}
+
+        {message.length > 0 && (
+          <Text accessibilityRole="alert" style={styles.message}>
+            {message}
+          </Text>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    backgroundColor: '#F6F7F1',
+    flex: 1,
+  },
+  content: {
+    alignSelf: 'center',
+    gap: 16,
+    maxWidth: 600,
+    padding: 24,
+    width: '100%',
+  },
+  eyebrow: {
+    color: '#48704E',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+  },
+  title: {
+    color: '#1C2B21',
+    fontSize: 30,
+    fontWeight: '800',
+  },
+  subtitle: {
+    color: '#536158',
+    fontSize: 15,
+    lineHeight: 23,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E1E7DD',
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 14,
+    padding: 20,
+  },
+  cardTitle: {
+    color: '#1C2B21',
+    fontSize: 19,
+    fontWeight: '700',
+  },
+  body: {
+    color: '#536158',
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  radiusValue: {
+    color: '#315E3C',
+    fontSize: 24,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  slider: {
+    height: 40,
+    width: '100%',
+  },
+  radiusLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  radiusLabel: {
+    color: '#69756C',
+    fontSize: 12,
+  },
+  helper: {
+    color: '#69756C',
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  sectionHeading: {
+    gap: 6,
+    paddingTop: 8,
+  },
+  primaryButton: {
+    alignItems: 'center',
+    backgroundColor: '#315E3C',
+    borderRadius: 12,
+    justifyContent: 'center',
+    minHeight: 52,
+    paddingHorizontal: 16,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  disabledButton: {
+    opacity: 0.55,
+  },
+  success: {
+    color: '#315E3C',
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  message: {
+    color: '#9A3328',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+});

@@ -71,6 +71,13 @@ Before testing GPS location capture:
 1. Apply `supabase/migrations/20261212000000_account_gps_locations.sql` to enable private GPS
    location storage.
 2. Confirm email verification is enabled in the Supabase Auth settings.
+3. Apply `supabase/migrations/20261214000000_neighbor_profile_preferences.sql` to enable private
+   radius and bin preference storage.
+
+After confirming email and saving GPS location, users continue to profile preferences. They can
+choose a search radius from 0.05 to 0.25 miles in 0.05-mile increments, select accessible bin types,
+and choose accepted and prohibited materials from the catalog. The neighborhood diagram is
+illustrative only; it does not display actual nearby homes.
 
 The Stripe UI is intentionally disabled. To prepare the future Stripe flow:
 
