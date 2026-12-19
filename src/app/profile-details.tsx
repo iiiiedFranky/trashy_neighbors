@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Session } from '@supabase/supabase-js';
 
 import { BinSettings } from '@/components/bin-settings';
+import { PickupSchedule } from '@/components/pickup-schedule';
 import { RadiusNeighborhoodMap } from '@/components/radius-neighborhood-map';
 import { supabase } from '../../lib/supabase';
 import {
@@ -13,11 +14,16 @@ import {
   DEFAULT_SEARCH_RADIUS_MILES,
   MAX_SEARCH_RADIUS_MILES,
   MIN_SEARCH_RADIUS_MILES,
+  filterPickupFrequencies,
+  filterPickupFrequencyStartWeeks,
   normalizeBinRules,
+  normalizePickupSchedule,
   SEARCH_RADIUS_STEP_MILES,
   type BinId,
   type BinRuleSelection,
   type BinRules,
+  type PickupScheduleEntry,
+  isValidPickupTime,
   isBinId,
 } from '../../lib/profile-options';
 
@@ -52,6 +58,9 @@ export default function ProfileDetailsScreen() {
   const [enabledBins, setEnabledBins] = useState<BinId[]>([]);
   const [binRules, setBinRules] = useState<BinRules>(
     normalizeBinRules(undefined),
+  );
+  const [pickupSchedule, setPickupSchedule] = useState<PickupScheduleEntry[]>(
+    [],
   );
   const [message, setMessage] = useState('');
   const [profileLoadError, setProfileLoadError] = useState('');
@@ -124,7 +133,9 @@ export default function ProfileDetailsScreen() {
             .maybeSingle(),
           client
             .from('neighbor_profiles')
-            .select('search_radius_miles, enabled_bins, bin_rules')
+            .select(
+              'search_radius_miles, enabled_bins, bin_rules, pickup_schedule',
+            )
             .maybeSingle(),
         ]);
 
@@ -143,10 +154,12 @@ export default function ProfileDetailsScreen() {
         if (profileResult.error) {
           if (
             profileResult.error.code === 'PGRST205' ||
-            profileResult.error.code === '42P01'
+            profileResult.error.code === '42P01' ||
+            profileResult.error.code === '42703' ||
+            profileResult.error.code === 'PGRST204'
           ) {
             throw new Error(
-              'Profile preferences storage is not set up yet. Apply the neighbor profile preferences migration in Supabase, then try again.',
+              'Profile preferences storage is not up to date. Apply the profile preference migrations listed in README.md, then try again.',
             );
           }
           throw new Error(
@@ -165,12 +178,34 @@ export default function ProfileDetailsScreen() {
               setRadiusMiles(normalizeRadius(storedRadius));
             }
           }
-          setEnabledBins(parseEnabledBins(profile.enabled_bins));
+          const storedEnabledBins = parseEnabledBins(profile.enabled_bins);
+          setEnabledBins(storedEnabledBins);
           setBinRules(normalizeBinRules(profile.bin_rules));
+          setPickupSchedule(
+            normalizePickupSchedule(profile.pickup_schedule).map((entry) => {
+              const bins = entry.bins.filter((binId) =>
+                storedEnabledBins.includes(binId),
+              );
+              return {
+                ...entry,
+                bins,
+                binFrequencies: filterPickupFrequencies(
+                  entry.binFrequencies,
+                  bins,
+                ),
+                binFrequencyStartWeeks: filterPickupFrequencyStartWeeks(
+                  entry.binFrequencyStartWeeks,
+                  bins,
+                  entry.binFrequencies,
+                ),
+              };
+            }),
+          );
         } else {
           setRadiusMiles(DEFAULT_SEARCH_RADIUS_MILES);
           setEnabledBins([]);
           setBinRules(normalizeBinRules(undefined));
+          setPickupSchedule([]);
         }
         setProfileLoadError('');
         setMessage('');
@@ -203,18 +238,62 @@ export default function ProfileDetailsScreen() {
   }
 
   function toggleBin(binId: BinId) {
+    const disabling = enabledBins.includes(binId);
     setSaved(false);
     setEnabledBins((current) =>
       current.includes(binId)
         ? current.filter((id) => id !== binId)
         : [...current, binId],
     );
+    if (disabling) {
+      setPickupSchedule((current) =>
+        current.map((entry) => {
+          const bins = entry.bins.filter((id) => id !== binId);
+          const binFrequencies = filterPickupFrequencies(
+            entry.binFrequencies,
+            bins,
+          );
+          return {
+            ...entry,
+            bins,
+            binFrequencies,
+            binFrequencyStartWeeks: filterPickupFrequencyStartWeeks(
+              entry.binFrequencyStartWeeks,
+              bins,
+              binFrequencies,
+            ),
+          };
+        }),
+      );
+    }
   }
 
   function updateBinRules(binId: BinId, selection: BinRuleSelection) {
     setSaved(false);
     setBinRules((current) => ({ ...current, [binId]: selection }));
   }
+
+  function updatePickupSchedule(schedule: PickupScheduleEntry[]) {
+    setSaved(false);
+    setPickupSchedule(schedule);
+  }
+
+  const hasCompleteBinSelections =
+    enabledBins.length > 0 &&
+    enabledBins.every((binId) => binRules[binId].accepted.length > 0);
+  const hasCompletePickupSchedule =
+    pickupSchedule.length > 0 &&
+    pickupSchedule.every(
+      (entry) =>
+        entry.bins.length > 0 &&
+        entry.bins.every((binId) => enabledBins.includes(binId)) &&
+        isValidPickupTime(entry.time) &&
+        entry.bins.every(
+          (binId) => entry.binFrequencies[binId] !== undefined,
+        ),
+    );
+  const canSave =
+    hasCompleteBinSelections && hasCompletePickupSchedule && !saving;
 
   async function saveProfile() {
     if (!supabase || !session) {
@@ -239,6 +318,12 @@ export default function ProfileDetailsScreen() {
       );
       return;
     }
+    if (!hasCompletePickupSchedule) {
+      setMessage(
+        'Select a pickup frequency for each selected bin on every pickup day, along with a valid time.',
+      );
+      return;
+    }
 
     setSaving(true);
     setMessage('');
@@ -250,15 +335,21 @@ export default function ProfileDetailsScreen() {
           search_radius_miles: radiusMiles,
           enabled_bins: enabledBins,
           bin_rules: binRules,
+          pickup_schedule: pickupSchedule,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'user_id' },
       );
 
       if (error) {
-        if (error.code === 'PGRST205' || error.code === '42P01') {
+        if (
+          error.code === 'PGRST205' ||
+          error.code === '42P01' ||
+          error.code === '42703' ||
+          error.code === 'PGRST204'
+        ) {
           throw new Error(
-            'Profile preferences storage is not set up yet. Apply the neighbor profile preferences migration in Supabase, then try again.',
+            'Profile preferences storage is not up to date. Apply the profile preference migrations listed in README.md, then try again.',
           );
         }
         throw new Error(
@@ -267,6 +358,7 @@ export default function ProfileDetailsScreen() {
       }
 
       setSaved(true);
+      router.replace('/(tabs)');
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -401,19 +493,33 @@ export default function ProfileDetailsScreen() {
               />
             ))}
 
+            <PickupSchedule
+              enabledBins={enabledBins}
+              onChange={updatePickupSchedule}
+              schedule={pickupSchedule}
+            />
+
             <Pressable
               accessibilityRole="button"
-              disabled={saving}
+              accessibilityState={{ disabled: !canSave }}
+              disabled={!canSave}
               onPress={saveProfile}
               style={[
                 styles.primaryButton,
-                saving && styles.disabledButton,
+                !canSave && styles.disabledButton,
               ]}
             >
               <Text style={styles.primaryButtonText}>
                 {saving ? 'Saving profile…' : 'Save profile preferences'}
               </Text>
             </Pressable>
+            {!canSave && !saving && (
+              <Text style={styles.helper}>
+                Choose at least one bin and an accepted item for each selected
+                bin, then choose at least one pickup bin, a time, and a
+                frequency for each selected bin on every pickup day.
+              </Text>
+            )}
             {saved && (
               <Text style={styles.success}>
                 Your profile preferences have been saved.

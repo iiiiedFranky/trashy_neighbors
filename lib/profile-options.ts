@@ -21,6 +21,51 @@ export type BinRuleSelection = {
 
 export type BinRules = Record<BinId, BinRuleSelection>;
 
+export const PICKUP_DAYS = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+] as const;
+
+export type PickupDay = (typeof PICKUP_DAYS)[number];
+
+export const PICKUP_FREQUENCIES = [
+  'every_week',
+  'every_other_week',
+  'once_a_month',
+] as const;
+
+export type PickupFrequency = (typeof PICKUP_FREQUENCIES)[number];
+export type PickupAlternateWeekStart = 'first' | 'second';
+
+export type PickupScheduleEntry = {
+  day: PickupDay;
+  time: string;
+  binFrequencies: Partial<Record<BinId, PickupFrequency>>;
+  binFrequencyStartWeeks: Partial<Record<BinId, PickupAlternateWeekStart>>;
+  bins: BinId[];
+};
+
+export const PICKUP_FREQUENCY_LABELS: Record<PickupFrequency, string> = {
+  every_week: 'Every week',
+  every_other_week: 'Every other week',
+  once_a_month: 'Once a month',
+};
+
+export const PICKUP_DAY_LABELS: Record<PickupDay, string> = {
+  monday: 'Monday',
+  tuesday: 'Tuesday',
+  wednesday: 'Wednesday',
+  thursday: 'Thursday',
+  friday: 'Friday',
+  saturday: 'Saturday',
+  sunday: 'Sunday',
+};
+
 export const BIN_CATALOG: readonly BinDefinition[] = [
   {
     id: 'trash',
@@ -128,6 +173,128 @@ export function isBinId(value: unknown): value is BinId {
     typeof value === 'string' &&
     (BIN_IDS as readonly string[]).includes(value)
   );
+}
+
+export function isPickupDay(value: unknown): value is PickupDay {
+  return (
+    typeof value === 'string' &&
+    (PICKUP_DAYS as readonly string[]).includes(value)
+  );
+}
+
+export function isPickupFrequency(
+  value: unknown,
+): value is PickupFrequency {
+  return (
+    typeof value === 'string' &&
+    (PICKUP_FREQUENCIES as readonly string[]).includes(value)
+  );
+}
+
+export function filterPickupFrequencies(
+  frequencies: Partial<Record<BinId, PickupFrequency>>,
+  bins: readonly BinId[],
+): Partial<Record<BinId, PickupFrequency>> {
+  const filtered: Partial<Record<BinId, PickupFrequency>> = {};
+  for (const binId of bins) {
+    const frequency = frequencies[binId];
+    if (frequency) {
+      filtered[binId] = frequency;
+    }
+  }
+  return filtered;
+}
+
+export function filterPickupFrequencyStartWeeks(
+  starts: Partial<Record<BinId, PickupAlternateWeekStart>>,
+  bins: readonly BinId[],
+  frequencies: Partial<Record<BinId, PickupFrequency>>,
+): Partial<Record<BinId, PickupAlternateWeekStart>> {
+  const filtered: Partial<Record<BinId, PickupAlternateWeekStart>> = {};
+  for (const binId of bins) {
+    if (frequencies[binId] === 'every_other_week') {
+      filtered[binId] = starts[binId] ?? 'first';
+    }
+  }
+  return filtered;
+}
+
+export function isValidPickupTime(value: string) {
+  return /^((0?[1-9]|1[0-2]):[0-5]\d\s?(AM|PM)|([01]?\d|2[0-3]):[0-5]\d)$/i.test(
+    value.trim(),
+  );
+}
+
+export function normalizePickupSchedule(value: unknown): PickupScheduleEntry[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const seenDays = new Set<PickupDay>();
+  const schedule: PickupScheduleEntry[] = [];
+  for (const entry of value) {
+    if (
+      typeof entry !== 'object' ||
+      entry === null ||
+      Array.isArray(entry)
+    ) {
+      continue;
+    }
+
+    const storedEntry = entry as Record<string, unknown>;
+    if (
+      !isPickupDay(storedEntry.day) ||
+      typeof storedEntry.time !== 'string' ||
+      seenDays.has(storedEntry.day)
+    ) {
+      continue;
+    }
+
+    seenDays.add(storedEntry.day);
+    const bins = Array.isArray(storedEntry.bins)
+      ? [...new Set(storedEntry.bins.filter(isBinId))]
+      : [];
+    const storedFrequencies =
+      typeof storedEntry.binFrequencies === 'object' &&
+      storedEntry.binFrequencies !== null &&
+      !Array.isArray(storedEntry.binFrequencies)
+        ? (storedEntry.binFrequencies as Record<string, unknown>)
+        : {};
+    const storedWeekStarts =
+      typeof storedEntry.binFrequencyStartWeeks === 'object' &&
+      storedEntry.binFrequencyStartWeeks !== null &&
+      !Array.isArray(storedEntry.binFrequencyStartWeeks)
+        ? (storedEntry.binFrequencyStartWeeks as Record<string, unknown>)
+        : {};
+    const legacyFrequency = isPickupFrequency(storedEntry.frequency)
+      ? storedEntry.frequency
+      : null;
+    const binFrequencies: Partial<Record<BinId, PickupFrequency>> = {};
+    const binFrequencyStartWeeks: Partial<
+      Record<BinId, PickupAlternateWeekStart>
+    > = {};
+    for (const binId of bins) {
+      const frequency = isPickupFrequency(storedFrequencies[binId])
+        ? storedFrequencies[binId]
+        : legacyFrequency;
+      if (frequency) {
+        binFrequencies[binId] = frequency;
+        if (frequency === 'every_other_week') {
+          binFrequencyStartWeeks[binId] =
+            storedWeekStarts[binId] === 'second' ? 'second' : 'first';
+        }
+      }
+    }
+    schedule.push({
+      day: storedEntry.day,
+      time: storedEntry.time,
+      binFrequencies,
+      binFrequencyStartWeeks,
+      bins,
+    });
+  }
+
+  return schedule;
 }
 
 export function normalizeBinRules(value: unknown): BinRules {

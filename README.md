@@ -73,11 +73,26 @@ Before testing GPS location capture:
 2. Confirm email verification is enabled in the Supabase Auth settings.
 3. Apply `supabase/migrations/20261214000000_neighbor_profile_preferences.sql` to enable private
    radius and bin preference storage.
+4. Apply `supabase/migrations/20261218000000_neighbor_profile_pickup_schedule.sql` to enable
+   weekly pickup-day, pickup-time, and pickup-frequency storage.
+5. Apply `supabase/migrations/20261218010000_neighbor_profile_bin_availability.sql` to enable the
+   Home screen availability control.
+6. Apply `supabase/migrations/20261218220000_neighbor_profile_individual_bin_availability.sql` to
+   store availability separately for each bin type.
 
 After confirming email and saving GPS location, users continue to profile preferences. They can
 choose a search radius from 0.05 to 0.25 miles in 0.05-mile increments, select accessible bin types,
-and choose accepted and prohibited materials from the catalog. The neighborhood diagram is
-illustrative only; it does not display actual nearby homes.
+choose accepted and prohibited materials from the catalog, and select pickup days and times. For
+each bin selected on a pickup day, choose a frequency (every week, every other week, or once a
+month). The profile can be saved after at least one bin has an accepted item and each selected
+pickup day has at least one bin type and a valid time, with a frequency selected for each bin. The
+neighborhood diagram is illustrative only; it does not display actual nearby homes.
+After setup, the Home screen shows trash, yard waste, and recycling bins with synced availability
+and space-status switches. Available corresponds to Has space; Unavailable corresponds to Needs
+space. The switches start off; any previous all-bins availability setting is migrated to all three
+individual bins. A navigable monthly pickup calendar shows bin images on scheduled dates. For
+every-other-week pickups, profile preferences choose whether the first collection is in the first
+or second matching weekday occurrence; once-a-month pickups use the first matching weekday.
 
 The Stripe UI is intentionally disabled. To prepare the future Stripe flow:
 
