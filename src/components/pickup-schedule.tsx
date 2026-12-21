@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { BinIllustration } from '@/components/bin-illustration';
 import {
+  BIN_COLOR_OPTIONS,
   BIN_CATALOG,
   PICKUP_FREQUENCIES,
   PICKUP_DAYS,
@@ -12,6 +13,8 @@ import {
   filterPickupFrequencyStartWeeks,
   isValidPickupTime,
   type PickupAlternateWeekStart,
+  type BinColor,
+  type BinColors,
   type BinId,
   type PickupFrequency,
   type PickupDay,
@@ -19,9 +22,11 @@ import {
 } from '../../lib/profile-options';
 
 type PickupScheduleProps = {
+  binColors: BinColors;
   enabledBins: BinId[];
   schedule: PickupScheduleEntry[];
   onChange: (schedule: PickupScheduleEntry[]) => void;
+  onBinColorChange: (binId: BinId, color: BinColor) => void;
 };
 
 type TimeSelection = {
@@ -38,9 +43,11 @@ const HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const PERIODS = ['AM', 'PM'] as const;
 
 export function PickupSchedule({
+  binColors,
   enabledBins,
   schedule,
   onChange,
+  onBinColorChange,
 }: PickupScheduleProps) {
   const [openDay, setOpenDay] = useState<PickupDay | null>(null);
   const [openFrequency, setOpenFrequency] = useState<OpenFrequencyMenu | null>(
@@ -295,8 +302,42 @@ export function PickupSchedule({
       <View style={styles.legend}>
         {BIN_CATALOG.map((bin) => (
           <View key={bin.id} style={styles.legendItem}>
-            <BinIllustration bin={bin} compact />
+            <BinIllustration bin={bin} color={binColors[bin.id]} compact />
             <Text style={styles.legendLabel}>{bin.label}</Text>
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.binColorSection}>
+        <Text style={styles.timeLabel}>Choose bin colors</Text>
+        <Text style={styles.colorDescription}>
+          Your selections apply to these bins throughout the app.
+        </Text>
+        {BIN_CATALOG.map((bin) => (
+          <View key={bin.id} style={styles.binColorRow}>
+            <View style={styles.binColorHeading}>
+              <BinIllustration bin={bin} color={binColors[bin.id]} compact />
+              <Text style={styles.binColorLabel}>{bin.label}</Text>
+            </View>
+            <View style={styles.binColorOptions}>
+              {BIN_COLOR_OPTIONS.map((option) => {
+                const selected = binColors[bin.id] === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityLabel={`Choose ${option.name} for ${bin.label} bin`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => onBinColorChange(bin.id, option.value)}
+                    style={[
+                      styles.colorSwatch,
+                      { backgroundColor: option.value },
+                      selected && styles.selectedColorSwatch,
+                    ]}
+                  />
+                );
+              })}
+            </View>
           </View>
         ))}
       </View>
@@ -351,7 +392,11 @@ export function PickupSchedule({
                         !selectable && styles.disabledChoice,
                       ]}
                     >
-                      <BinIllustration bin={bin} compact />
+                      <BinIllustration
+                        bin={bin}
+                        color={binColors[bin.id]}
+                        compact
+                      />
                       <View
                         style={[
                           styles.binCheckbox,
@@ -637,6 +682,51 @@ const styles = StyleSheet.create({
     color: '#536158',
     fontSize: 12,
     fontWeight: '600',
+  },
+  binColorSection: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E1E7DD',
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+    padding: 12,
+  },
+  colorDescription: {
+    color: '#69756C',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  binColorRow: {
+    gap: 5,
+    paddingVertical: 3,
+  },
+  binColorHeading: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  binColorLabel: {
+    color: '#1C2B21',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  binColorOptions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingVertical: 3,
+  },
+  colorSwatch: {
+    borderColor: '#D5DDD3',
+    borderRadius: 14,
+    borderWidth: 1,
+    height: 26,
+    width: 26,
+  },
+  selectedColorSwatch: {
+    borderColor: '#1C2B21',
+    borderWidth: 3,
   },
   dayCard: {
     backgroundColor: '#FFFFFF',

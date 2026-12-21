@@ -1,23 +1,23 @@
 import { StyleSheet, View } from 'react-native';
 
-import type { BinDefinition, BinId } from '../../lib/profile-options';
-
-const BIN_COLORS: Record<BinId, string> = {
-  trash: '#59645B',
-  yard_waste: '#48704E',
-  recycling: '#477DA2',
-};
+import {
+  DEFAULT_BIN_COLORS,
+  type BinColor,
+  type BinDefinition,
+} from '../../lib/profile-options';
 
 export function BinIllustration({
   bin,
   compact = false,
   tiny = false,
+  color,
 }: {
   bin: BinDefinition;
   compact?: boolean;
   tiny?: boolean;
+  color?: BinColor;
 }) {
-  const color = BIN_COLORS[bin.id];
+  const binColor = color ?? DEFAULT_BIN_COLORS[bin.id];
 
   return (
     <View
@@ -35,7 +35,7 @@ export function BinIllustration({
           styles.lid,
           compact && styles.compactLid,
           tiny && styles.tinyLid,
-          { backgroundColor: color },
+          { backgroundColor: binColor },
         ]}
       />
       <View
@@ -43,7 +43,7 @@ export function BinIllustration({
           styles.body,
           compact && styles.compactBody,
           tiny && styles.tinyBody,
-          { backgroundColor: color },
+          { backgroundColor: binColor },
         ]}
       >
         <View

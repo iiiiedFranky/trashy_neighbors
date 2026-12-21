@@ -2,6 +2,26 @@ export const BIN_IDS = ['trash', 'yard_waste', 'recycling'] as const;
 
 export type BinId = (typeof BIN_IDS)[number];
 
+export const BIN_COLOR_OPTIONS = [
+  { name: 'Slate', value: '#59645B' },
+  { name: 'Forest', value: '#48704E' },
+  { name: 'Blue', value: '#477DA2' },
+  { name: 'Terracotta', value: '#A64F32' },
+  { name: 'Purple', value: '#80529B' },
+  { name: 'Amber', value: '#9A6D00' },
+  { name: 'Teal', value: '#207A75' },
+  { name: 'Berry', value: '#9E4560' },
+] as const;
+
+export type BinColor = (typeof BIN_COLOR_OPTIONS)[number]['value'];
+export type BinColors = Record<BinId, BinColor>;
+
+export const DEFAULT_BIN_COLORS: BinColors = {
+  trash: '#59645B',
+  yard_waste: '#48704E',
+  recycling: '#477DA2',
+};
+
 export type BinCatalogItem = {
   id: string;
   label: string;
@@ -173,6 +193,25 @@ export function isBinId(value: unknown): value is BinId {
     typeof value === 'string' &&
     (BIN_IDS as readonly string[]).includes(value)
   );
+}
+
+export function isBinColor(value: unknown): value is BinColor {
+  return BIN_COLOR_OPTIONS.some((color) => color.value === value);
+}
+
+export function normalizeBinColors(value: unknown): BinColors {
+  const colors = { ...DEFAULT_BIN_COLORS };
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return colors;
+  }
+
+  const storedColors = value as Record<string, unknown>;
+  for (const binId of BIN_IDS) {
+    if (isBinColor(storedColors[binId])) {
+      colors[binId] = storedColors[binId];
+    }
+  }
+  return colors;
 }
 
 export function isPickupDay(value: unknown): value is PickupDay {

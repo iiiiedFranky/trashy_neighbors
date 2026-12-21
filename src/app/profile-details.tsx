@@ -14,12 +14,15 @@ import {
   DEFAULT_SEARCH_RADIUS_MILES,
   MAX_SEARCH_RADIUS_MILES,
   MIN_SEARCH_RADIUS_MILES,
+  normalizeBinColors,
   filterPickupFrequencies,
   filterPickupFrequencyStartWeeks,
   normalizeBinRules,
   normalizePickupSchedule,
   SEARCH_RADIUS_STEP_MILES,
   type BinId,
+  type BinColor,
+  type BinColors,
   type BinRuleSelection,
   type BinRules,
   type PickupScheduleEntry,
@@ -56,6 +59,9 @@ export default function ProfileDetailsScreen() {
   const [saving, setSaving] = useState(false);
   const [radiusMiles, setRadiusMiles] = useState(DEFAULT_SEARCH_RADIUS_MILES);
   const [enabledBins, setEnabledBins] = useState<BinId[]>([]);
+  const [binColors, setBinColors] = useState<BinColors>(
+    normalizeBinColors(undefined),
+  );
   const [binRules, setBinRules] = useState<BinRules>(
     normalizeBinRules(undefined),
   );
@@ -134,7 +140,7 @@ export default function ProfileDetailsScreen() {
           client
             .from('neighbor_profiles')
             .select(
-              'search_radius_miles, enabled_bins, bin_rules, pickup_schedule',
+              'search_radius_miles, enabled_bins, bin_rules, pickup_schedule, bin_colors',
             )
             .maybeSingle(),
         ]);
@@ -180,6 +186,7 @@ export default function ProfileDetailsScreen() {
           }
           const storedEnabledBins = parseEnabledBins(profile.enabled_bins);
           setEnabledBins(storedEnabledBins);
+          setBinColors(normalizeBinColors(profile.bin_colors));
           setBinRules(normalizeBinRules(profile.bin_rules));
           setPickupSchedule(
             normalizePickupSchedule(profile.pickup_schedule).map((entry) => {
@@ -204,6 +211,7 @@ export default function ProfileDetailsScreen() {
         } else {
           setRadiusMiles(DEFAULT_SEARCH_RADIUS_MILES);
           setEnabledBins([]);
+          setBinColors(normalizeBinColors(undefined));
           setBinRules(normalizeBinRules(undefined));
           setPickupSchedule([]);
         }
@@ -273,6 +281,11 @@ export default function ProfileDetailsScreen() {
     setBinRules((current) => ({ ...current, [binId]: selection }));
   }
 
+  function updateBinColor(binId: BinId, color: BinColor) {
+    setSaved(false);
+    setBinColors((current) => ({ ...current, [binId]: color }));
+  }
+
   function updatePickupSchedule(schedule: PickupScheduleEntry[]) {
     setSaved(false);
     setPickupSchedule(schedule);
@@ -334,6 +347,7 @@ export default function ProfileDetailsScreen() {
           user_id: session.user.id,
           search_radius_miles: radiusMiles,
           enabled_bins: enabledBins,
+          bin_colors: binColors,
           bin_rules: binRules,
           pickup_schedule: pickupSchedule,
           updated_at: new Date().toISOString(),
@@ -494,8 +508,10 @@ export default function ProfileDetailsScreen() {
             ))}
 
             <PickupSchedule
+              binColors={binColors}
               enabledBins={enabledBins}
               onChange={updatePickupSchedule}
+              onBinColorChange={updateBinColor}
               schedule={pickupSchedule}
             />
 

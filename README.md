@@ -79,6 +79,10 @@ Before testing GPS location capture:
    Home screen availability control.
 6. Apply `supabase/migrations/20261218220000_neighbor_profile_individual_bin_availability.sql` to
    store availability separately for each bin type.
+7. Apply `supabase/migrations/20261220124600_neighbor_profile_needs_space.sql` to store needs-space
+   status separately from availability.
+8. Apply `supabase/migrations/20261220131700_neighbor_profile_bin_colors.sql` to store each bin
+   type's selected color.
 
 After confirming email and saving GPS location, users continue to profile preferences. They can
 choose a search radius from 0.05 to 0.25 miles in 0.05-mile increments, select accessible bin types,
@@ -86,11 +90,14 @@ choose accepted and prohibited materials from the catalog, and select pickup day
 each bin selected on a pickup day, choose a frequency (every week, every other week, or once a
 month). The profile can be saved after at least one bin has an accepted item and each selected
 pickup day has at least one bin type and a valid time, with a frequency selected for each bin. The
-neighborhood diagram is illustrative only; it does not display actual nearby homes.
-After setup, the Home screen shows trash, yard waste, and recycling bins with synced availability
-and space-status switches. Available corresponds to Has space; Unavailable corresponds to Needs
-space. The switches start off; any previous all-bins availability setting is migrated to all three
-individual bins. A navigable monthly pickup calendar shows bin images on scheduled dates. For
+weekly pickup section also lets users choose a preset color for each bin type; these colors are
+saved to the profile and used on the Home screen and calendar. The neighborhood diagram is
+illustrative only; it does not display actual nearby homes.
+After setup, the Home screen shows trash, yard waste, and recycling bins with mutually exclusive
+availability and needs-space switches. Turning one on turns the other off; each bin shows an
+“All set” check when both switches are off. The switches start off; any previous all-bins
+availability setting is migrated to all three individual bins. A navigable monthly pickup calendar
+shows bin images on scheduled dates. For
 every-other-week pickups, profile preferences choose whether the first collection is in the first
 or second matching weekday occurrence; once-a-month pickups use the first matching weekday.
 

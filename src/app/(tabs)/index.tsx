@@ -21,8 +21,10 @@ import {
   PICKUP_DAY_LABELS,
   PICKUP_FREQUENCY_LABELS,
   isBinId,
+  normalizeBinColors,
   normalizeBinRules,
   normalizePickupSchedule,
+  type BinColors,
   type BinId,
   type BinRules,
   type PickupScheduleEntry,
@@ -33,6 +35,8 @@ type LoadedProfileState = {
   attempt: number;
   ready: boolean;
   availableBins: BinId[];
+  needsSpaceBins: BinId[];
+  binColors: BinColors;
   searchRadiusMiles: number | null;
   enabledBins: BinId[];
   binRules: BinRules;
@@ -45,6 +49,45 @@ function parseAvailableBins(value: unknown): BinId[] {
     return [];
   }
   return [...new Set(value.filter(isBinId))];
+}
+
+type BinSpaceStatus = 'Needs space' | 'Has space' | 'All set';
+
+function ProfileBinStatus({
+  status,
+}: {
+  status: BinSpaceStatus;
+}) {
+  return (
+    <View
+      style={[
+        styles.preferenceBinStatus,
+        status === 'Needs space'
+          ? styles.preferenceBinStatusNeedsSpace
+          : status === 'Has space'
+            ? styles.preferenceBinStatusHasSpace
+            : styles.preferenceBinStatusAllSet,
+      ]}
+    >
+      <Text
+        style={[
+          styles.preferenceBinStatusText,
+          status === 'Needs space'
+            ? styles.preferenceBinStatusNeedsSpaceText
+            : styles.preferenceBinStatusHasSpaceText,
+        ]}
+      >
+        {status}
+      </Text>
+    </View>
+  );
+}
+
+function updateBinList(bins: BinId[], binId: BinId, enabled: boolean) {
+  if (enabled) {
+    return bins.includes(binId) ? bins : [...bins, binId];
+  }
+  return bins.filter((id) => id !== binId);
 }
 
 function parseSearchRadius(value: unknown): number | null {
@@ -62,7 +105,7 @@ export default function HomeTab() {
   const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
   const [loadedProfile, setLoadedProfile] =
     useState<LoadedProfileState | null>(null);
-  const [availabilitySaving, setAvailabilitySaving] = useState(false);
+  const [binStatusSaving, setBinStatusSaving] = useState(false);
   const isFocused = useIsFocused();
 
   useEffect(() => {
@@ -118,6 +161,7 @@ export default function HomeTab() {
     currentProfile?.ready === true ? currentProfile : null;
   const profileLoadError = currentProfile?.error ?? '';
   const availableBins = currentProfile?.availableBins ?? [];
+  const needsSpaceBins = currentProfile?.needsSpaceBins ?? [];
   const orderedPickupSchedule = currentProfile
     ? PICKUP_DAYS.flatMap((day) => {
         const entry = currentProfile.pickupSchedule.find(
@@ -142,7 +186,7 @@ export default function HomeTab() {
         const { data, error } = await profileClient
           .from('neighbor_profiles')
           .select(
-            'available_bins, search_radius_miles, enabled_bins, bin_rules, pickup_schedule',
+            'available_bins, needs_space_bins, search_radius_miles, enabled_bins, bin_rules, pickup_schedule, bin_colors',
           )
           .maybeSingle();
 
@@ -154,7 +198,7 @@ export default function HomeTab() {
             error.code === 'PGRST204'
           ) {
             throw new Error(
-                'Per-bin availability storage is not set up yet. Apply the individual bin availability migration in Supabase, then try again.',
+              'Profile preference storage is not up to date. Apply the migrations listed in README.md, then try again.',
             );
           }
           throw new Error(
@@ -163,11 +207,17 @@ export default function HomeTab() {
         }
 
         if (active) {
+          const availableBins = parseAvailableBins(data?.available_bins);
+          const needsSpaceBins = parseAvailableBins(
+            data?.needs_space_bins,
+          ).filter((binId) => !availableBins.includes(binId));
           setLoadedProfile({
             userId: profileUserId,
             attempt: profileLoadAttempt,
             ready: Boolean(data),
-            availableBins: parseAvailableBins(data?.available_bins),
+            availableBins,
+            needsSpaceBins,
+            binColors: normalizeBinColors(data?.bin_colors),
             searchRadiusMiles: parseSearchRadius(
               data?.search_radius_miles,
             ),
@@ -184,6 +234,8 @@ export default function HomeTab() {
             attempt: profileLoadAttempt,
             ready: false,
             availableBins: [],
+            needsSpaceBins: [],
+            binColors: normalizeBinColors(undefined),
             searchRadiusMiles: null,
             enabledBins: [],
             binRules: normalizeBinRules(undefined),
@@ -203,25 +255,41 @@ export default function HomeTab() {
     };
   }, [emailConfirmed, isFocused, profileLoadAttempt, userId]);
 
-  async function updateBinAvailability(binId: BinId, available: boolean) {
+  async function updateBinStatus(
+    binId: BinId,
+    enabled: boolean,
+    status: 'available' | 'needsSpace',
+  ) {
     const client = supabase;
     if (!client || !userId || !currentProfile) {
       return;
     }
 
-    const nextAvailableBins = available
-      ? [...currentProfile.availableBins, binId]
-      : currentProfile.availableBins.filter((id) => id !== binId);
+    const nextAvailableBins =
+      status === 'available'
+        ? updateBinList(currentProfile.availableBins, binId, enabled)
+        : enabled
+          ? updateBinList(currentProfile.availableBins, binId, false)
+          : currentProfile.availableBins;
+    const nextNeedsSpaceBins =
+      status === 'needsSpace'
+        ? updateBinList(currentProfile.needsSpaceBins, binId, enabled)
+        : enabled
+          ? updateBinList(currentProfile.needsSpaceBins, binId, false)
+          : currentProfile.needsSpaceBins;
+    const updatedAt = new Date().toISOString();
+    const profileUpdate = {
+      available_bins: nextAvailableBins,
+      needs_space_bins: nextNeedsSpaceBins,
+      updated_at: updatedAt,
+    };
 
-    setAvailabilitySaving(true);
+    setBinStatusSaving(true);
     setMessage('');
     try {
       const { error } = await client
         .from('neighbor_profiles')
-        .update({
-          available_bins: nextAvailableBins,
-          updated_at: new Date().toISOString(),
-        })
+        .update(profileUpdate)
         .eq('user_id', userId);
 
       if (error) {
@@ -232,28 +300,32 @@ export default function HomeTab() {
           error.code === 'PGRST204'
         ) {
           throw new Error(
-          'Per-bin availability storage is not set up yet. Apply the individual bin availability migration in Supabase, then try again.',
+            'Profile preference storage is not up to date. Apply the migrations listed in README.md, then try again.',
           );
         }
         throw new Error(
-          `Could not update bin availability (${error.code}): ${error.message}`,
+          `Could not update bin status (${error.code}): ${error.message}`,
         );
       }
 
       setLoadedProfile((current) =>
         current?.userId === userId &&
         current.attempt === profileLoadAttempt
-          ? { ...current, availableBins: nextAvailableBins }
+          ? {
+              ...current,
+              availableBins: nextAvailableBins,
+              needsSpaceBins: nextNeedsSpaceBins,
+            }
           : current,
       );
     } catch (error) {
       setMessage(
         error instanceof Error
           ? error.message
-          : 'Could not update bin availability.',
+          : 'Could not update bin status.',
       );
     } finally {
-      setAvailabilitySaving(false);
+      setBinStatusSaving(false);
     }
   }
 
@@ -308,24 +380,36 @@ export default function HomeTab() {
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Your neighborhood bins</Text>
                   <Text style={styles.body}>
-                    Available means the bin has space; unavailable means it
-                    needs space. Both toggles stay in sync.
+                    Only one toggle can be on per bin; turning one on turns the
+                    other off. Both off shows All set.
                   </Text>
 
                   <View style={styles.binRow}>
                     {BIN_CATALOG.map((bin) => {
                       const available = availableBins.includes(bin.id);
+                      const needsSpace = needsSpaceBins.includes(bin.id);
                       return (
                         <View key={bin.id} style={styles.binCard}>
-                          <BinIllustration bin={bin} />
+                          <View style={styles.binCardHeader}>
+                            {!available && !needsSpace && (
+                              <View style={styles.allSetBadge}>
+                                <Text style={styles.allSetCheck}>✓</Text>
+                                <Text style={styles.allSetText}>All set</Text>
+                              </View>
+                            )}
+                          </View>
+                          <BinIllustration
+                            bin={bin}
+                            color={profileForDisplay.binColors[bin.id]}
+                          />
                           <Text style={styles.binLabel}>{bin.label}</Text>
                           <Switch
                             accessibilityLabel={`Make ${bin.label} bin available`}
-                            accessibilityHint={`Controls availability of the ${bin.label.toLowerCase()} bin only. Has space and needs space status are synced with this switch.`}
-                            disabled={availabilitySaving}
+                            accessibilityHint="Turning this on turns off the needs-space toggle for this bin."
+                            disabled={binStatusSaving}
                             ios_backgroundColor="#AAB6AA"
                             onValueChange={(value) => {
-                              void updateBinAvailability(bin.id, value);
+                              void updateBinStatus(bin.id, value, 'available');
                             }}
                             style={styles.binSwitch}
                             thumbColor={available ? '#FFFFFF' : '#F6F7F1'}
@@ -333,31 +417,23 @@ export default function HomeTab() {
                             value={available}
                           />
                           <Text style={styles.availabilityStatus}>
-                            {availabilitySaving
-                              ? 'Saving…'
-                              : available
-                                ? 'Available'
-                                : 'Unavailable'}
+                            Needs space
                           </Text>
                           <Switch
                             accessibilityLabel={`Set ${bin.label} bin space status`}
-                            accessibilityHint="On means Needs space and marks this bin unavailable. Off means Has space and marks it available."
-                            disabled={availabilitySaving}
+                            accessibilityHint="Turning this on turns off the availability toggle for this bin."
+                            disabled={binStatusSaving}
                             ios_backgroundColor="#AAB6AA"
                             onValueChange={(value) => {
-                              void updateBinAvailability(bin.id, !value);
+                              void updateBinStatus(bin.id, value, 'needsSpace');
                             }}
                             style={styles.binSwitch}
-                            thumbColor={available ? '#F6F7F1' : '#FFFFFF'}
+                            thumbColor={needsSpace ? '#FFFFFF' : '#F6F7F1'}
                             trackColor={{ false: '#AAB6AA', true: '#315E3C' }}
-                            value={!available}
+                            value={needsSpace}
                           />
                           <Text style={styles.availabilityStatus}>
-                            {availabilitySaving
-                              ? 'Saving…'
-                              : available
-                                ? 'Has space'
-                                : 'Needs space'}
+                            Has Space
                           </Text>
                         </View>
                       );
@@ -365,7 +441,10 @@ export default function HomeTab() {
                   </View>
                 </View>
 
-                <PickupCalendar schedule={profileForDisplay.pickupSchedule} />
+                <PickupCalendar
+                  binColors={profileForDisplay.binColors}
+                  schedule={profileForDisplay.pickupSchedule}
+                />
 
                 <View style={styles.card}>
                   <View style={styles.preferencesHeader}>
@@ -411,6 +490,13 @@ export default function HomeTab() {
                       const available = profileForDisplay.availableBins.includes(
                         bin.id,
                       );
+                      const needsSpace =
+                        profileForDisplay.needsSpaceBins.includes(bin.id);
+                      const spaceStatus: BinSpaceStatus = available
+                        ? 'Needs space'
+                        : needsSpace
+                          ? 'Has space'
+                          : 'All set';
                       const acceptedItems = bin.acceptedItems
                         .filter((item) =>
                           profileForDisplay.binRules[bin.id].accepted.includes(
@@ -421,18 +507,17 @@ export default function HomeTab() {
                       return (
                         <View key={bin.id} style={styles.preferenceDetail}>
                           <View style={styles.preferenceBinHeading}>
-                            <Text style={styles.preferenceValue}>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.preferenceValue,
+                                styles.preferenceBinName,
+                              ]}
+                            >
                               {bin.label}
                             </Text>
-                            <View
-                              accessibilityLabel={`${bin.label} bin ${available ? 'available' : 'unavailable'}`}
-                              accessibilityRole="image"
-                              style={[
-                                styles.availabilityIndicator,
-                                available
-                                  ? styles.availabilityIndicatorOn
-                                  : styles.availabilityIndicatorOff,
-                              ]}
+                            <ProfileBinStatus
+                              status={spaceStatus}
                             />
                           </View>
                           <Text style={styles.preferenceText}>
@@ -590,23 +675,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
-  availabilityIndicator: {
-    borderRadius: 6,
-    borderWidth: 1,
-    height: 12,
-    width: 12,
+  preferenceBinName: {
+    flex: 1,
   },
-  availabilityIndicatorOn: {
-    backgroundColor: '#35A853',
-    borderColor: '#24763A',
-    elevation: 3,
-    shadowColor: '#35A853',
-    shadowOpacity: 0.8,
-    shadowRadius: 5,
+  preferenceBinStatus: {
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  availabilityIndicatorOff: {
-    backgroundColor: '#AAB6AA',
-    borderColor: '#879187',
+  preferenceBinStatusNeedsSpace: {
+    backgroundColor: '#FEF3C7',
+  },
+  preferenceBinStatusHasSpace: {
+    backgroundColor: '#166534',
+  },
+  preferenceBinStatusAllSet: {
+    backgroundColor: '#B42318',
+  },
+  preferenceBinStatusText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  preferenceBinStatusNeedsSpaceText: {
+    color: '#92400E',
+  },
+  preferenceBinStatusHasSpaceText: {
+    color: '#FFFFFF',
   },
   preferenceLabel: {
     color: '#536158',
@@ -637,6 +731,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 174,
     padding: 8,
+  },
+  binCardHeader: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    height: 16,
+    justifyContent: 'flex-end',
+  },
+  allSetBadge: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 3,
+  },
+  allSetCheck: {
+    color: '#315E3C',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  allSetText: {
+    color: '#315E3C',
+    fontSize: 10,
+    fontWeight: '700',
   },
   binLabel: {
     color: '#1C2B21',

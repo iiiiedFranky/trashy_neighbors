@@ -5,6 +5,7 @@ import { BinIllustration } from '@/components/bin-illustration';
 import {
   BIN_CATALOG,
   PICKUP_DAYS,
+  type BinColors,
   type BinId,
   type PickupScheduleEntry,
 } from '../../lib/profile-options';
@@ -12,6 +13,7 @@ import {
 const WEEKDAY_HEADERS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 type PickupCalendarProps = {
+  binColors: BinColors;
   schedule: PickupScheduleEntry[];
 };
 
@@ -43,7 +45,7 @@ function getPickupBins(date: Date, schedule: PickupScheduleEntry[]): BinId[] {
   }).map((bin) => bin.id);
 }
 
-export function PickupCalendar({ schedule }: PickupCalendarProps) {
+export function PickupCalendar({ binColors, schedule }: PickupCalendarProps) {
   const [displayMonth, setDisplayMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -138,7 +140,12 @@ export function PickupCalendar({ schedule }: PickupCalendarProps) {
                     {pickupBins.map((binId) => {
                       const bin = BIN_CATALOG.find((item) => item.id === binId);
                       return bin ? (
-                        <BinIllustration key={binId} bin={bin} tiny />
+                        <BinIllustration
+                          key={binId}
+                          bin={bin}
+                          color={binColors[binId]}
+                          tiny
+                        />
                       ) : null;
                     })}
                   </View>
@@ -152,7 +159,7 @@ export function PickupCalendar({ schedule }: PickupCalendarProps) {
       <View style={styles.legend}>
         {BIN_CATALOG.map((bin) => (
           <View key={bin.id} style={styles.legendItem}>
-            <BinIllustration bin={bin} tiny />
+            <BinIllustration bin={bin} color={binColors[bin.id]} tiny />
             <Text style={styles.legendText}>{bin.label}</Text>
           </View>
         ))}
