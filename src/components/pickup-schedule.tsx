@@ -1,3 +1,4 @@
+import Slider from '@react-native-community/slider';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -5,17 +6,23 @@ import { BinIllustration } from '@/components/bin-illustration';
 import {
   BIN_COLOR_OPTIONS,
   BIN_CATALOG,
+  DEFAULT_DROPOFF_END_MINUTE,
+  DEFAULT_DROPOFF_START_MINUTE,
   PICKUP_FREQUENCIES,
   PICKUP_DAYS,
   PICKUP_FREQUENCY_LABELS,
   PICKUP_DAY_LABELS,
+  getDropoffDaysForPickupSchedule,
   filterPickupFrequencies,
   filterPickupFrequencyStartWeeks,
+  formatDropoffTime,
+  isValidDropoffSchedule,
   isValidPickupTime,
   type PickupAlternateWeekStart,
   type BinColor,
   type BinColors,
   type BinId,
+  type DropoffSchedule,
   type PickupFrequency,
   type PickupDay,
   type PickupScheduleEntry,
@@ -24,9 +31,11 @@ import {
 type PickupScheduleProps = {
   binColors: BinColors;
   enabledBins: BinId[];
+  dropoffSchedule: DropoffSchedule;
   schedule: PickupScheduleEntry[];
   onChange: (schedule: PickupScheduleEntry[]) => void;
   onBinColorChange: (binId: BinId, color: BinColor) => void;
+  onDropoffScheduleChange: (schedule: DropoffSchedule) => void;
 };
 
 type TimeSelection = {
@@ -45,10 +54,13 @@ const PERIODS = ['AM', 'PM'] as const;
 export function PickupSchedule({
   binColors,
   enabledBins,
+  dropoffSchedule,
   schedule,
   onChange,
   onBinColorChange,
+  onDropoffScheduleChange,
 }: PickupScheduleProps) {
+  const dropoffDays = getDropoffDaysForPickupSchedule(schedule);
   const [openDay, setOpenDay] = useState<PickupDay | null>(null);
   const [openFrequency, setOpenFrequency] = useState<OpenFrequencyMenu | null>(
     null,
@@ -282,6 +294,34 @@ export function PickupSchedule({
               ),
             }
           : item,
+      ),
+    );
+  }
+
+  function toggleDropoffDay(day: PickupDay) {
+    const existing = dropoffSchedule.find((window) => window.day === day);
+    onDropoffScheduleChange(
+      existing
+        ? dropoffSchedule.filter((window) => window.day !== day)
+        : [
+            ...dropoffSchedule,
+            {
+              day,
+              startMinute: DEFAULT_DROPOFF_START_MINUTE,
+              endMinute: DEFAULT_DROPOFF_END_MINUTE,
+            },
+          ],
+    );
+  }
+
+  function updateDropoffTime(
+    day: PickupDay,
+    field: 'startMinute' | 'endMinute',
+    minute: number,
+  ) {
+    onDropoffScheduleChange(
+      dropoffSchedule.map((window) =>
+        window.day === day ? { ...window, [field]: minute } : window,
       ),
     );
   }
@@ -640,6 +680,136 @@ export function PickupSchedule({
           </View>
         );
       })}
+
+      <View style={styles.dropoffCard}>
+        <Text style={styles.title}>Drop-off availability</Text>
+        <Text style={styles.description}>
+          Choose when neighbors may drop off bags on the day before a scheduled
+          pickup. Set times from midnight to midnight in 15-minute steps.
+        </Text>
+        <View style={styles.dropoffDays}>
+          {dropoffDays.map((day) => {
+            const daySchedule = dropoffSchedule.find(
+              (window) => window.day === day,
+            );
+            const checked = daySchedule !== undefined;
+            const invalidWindow =
+              daySchedule !== undefined &&
+              !isValidDropoffSchedule([daySchedule]);
+            return (
+              <View key={day} style={styles.dropoffDayCard}>
+                <Pressable
+                  accessibilityLabel={`Drop-off availability on ${PICKUP_DAY_LABELS[day]}`}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked }}
+                  onPress={() => toggleDropoffDay(day)}
+                  style={[
+                    styles.dropoffDay,
+                    checked && styles.dropoffDaySelected,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.checkbox,
+                      styles.dropoffCheckbox,
+                      checked && styles.checkedBox,
+                    ]}
+                  >
+                    {checked && <Text style={styles.checkmark}>✓</Text>}
+                  </View>
+                  <Text
+                    style={[
+                      styles.dropoffDayText,
+                      checked && styles.dropoffDayTextSelected,
+                    ]}
+                  >
+                    {PICKUP_DAY_LABELS[day]}
+                  </Text>
+                </Pressable>
+
+                {daySchedule !== undefined && (
+                  <>
+                    <View style={styles.dropoffTimeField}>
+                      <Text style={styles.timeLabel}>
+                        Drop-off starts at{' '}
+                        {formatDropoffTime(daySchedule.startMinute)}
+                      </Text>
+                      <Slider
+                        accessibilityLabel={`${PICKUP_DAY_LABELS[day]} drop-off start time`}
+                        accessibilityValue={{
+                          min: 0,
+                          max: 1425,
+                          now: daySchedule.startMinute,
+                        }}
+                        maximumTrackTintColor="#315E3C"
+                        maximumValue={1425}
+                        minimumTrackTintColor="#D6DED3"
+                        minimumValue={0}
+                        onValueChange={(value) =>
+                          updateDropoffTime(
+                            day,
+                            'startMinute',
+                            Math.round(value / 15) * 15,
+                          )
+                        }
+                        step={15}
+                        style={styles.dropoffSlider}
+                        thumbTintColor="#315E3C"
+                        value={daySchedule.startMinute}
+                      />
+                    </View>
+
+                    <View style={styles.dropoffTimeField}>
+                      <Text style={styles.timeLabel}>
+                        Drop-off ends at{' '}
+                        {formatDropoffTime(daySchedule.endMinute)}
+                      </Text>
+                      <Slider
+                        accessibilityLabel={`${PICKUP_DAY_LABELS[day]} drop-off end time`}
+                        accessibilityValue={{
+                          min: 15,
+                          max: 1440,
+                          now: daySchedule.endMinute,
+                        }}
+                        maximumTrackTintColor="#D6DED3"
+                        maximumValue={1440}
+                        minimumTrackTintColor="#315E3C"
+                        minimumValue={15}
+                        onValueChange={(value) =>
+                          updateDropoffTime(
+                            day,
+                            'endMinute',
+                            Math.round(value / 15) * 15,
+                          )
+                        }
+                        step={15}
+                        style={styles.dropoffSlider}
+                        thumbTintColor="#315E3C"
+                        value={daySchedule.endMinute}
+                      />
+                    </View>
+                    {invalidWindow && (
+                      <Text style={styles.error}>
+                        End time must be later than start time.
+                      </Text>
+                    )}
+                  </>
+                )}
+              </View>
+            );
+          })}
+          {dropoffDays.length === 0 && (
+            <Text style={styles.helper}>
+              Select a pickup day to set its preceding drop-off day.
+            </Text>
+          )}
+        </View>
+
+        <Text style={styles.dropoffPrivacy}>
+          Nearby members can see these days and hours when you are offering bin
+          space. Your exact location is not shared.
+        </Text>
+      </View>
     </View>
   );
 }
@@ -663,6 +833,62 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   helper: {
+    color: '#69756C',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  dropoffCard: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E1E7DD',
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 10,
+    padding: 14,
+  },
+  dropoffDays: {
+    gap: 10,
+  },
+  dropoffDayCard: {
+    backgroundColor: '#F6F7F1',
+    borderRadius: 12,
+    gap: 8,
+    padding: 12,
+  },
+  dropoffDay: {
+    alignItems: 'center',
+    borderColor: '#D6DED3',
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    alignSelf: 'flex-start',
+  },
+  dropoffDaySelected: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#315E3C',
+  },
+  dropoffCheckbox: {
+    height: 18,
+    width: 18,
+  },
+  dropoffDayText: {
+    color: '#536158',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  dropoffDayTextSelected: {
+    color: '#315E3C',
+  },
+  dropoffTimeField: {
+    gap: 2,
+  },
+  dropoffSlider: {
+    height: 40,
+    width: '100%',
+  },
+  dropoffPrivacy: {
     color: '#69756C',
     fontSize: 12,
     lineHeight: 18,

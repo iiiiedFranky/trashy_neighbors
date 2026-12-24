@@ -11,20 +11,26 @@ import { RadiusNeighborhoodMap } from '@/components/radius-neighborhood-map';
 import { supabase } from '../../lib/supabase';
 import {
   BIN_CATALOG,
+  DEFAULT_DROPOFF_SCHEDULE,
   DEFAULT_SEARCH_RADIUS_MILES,
   MAX_SEARCH_RADIUS_MILES,
   MIN_SEARCH_RADIUS_MILES,
   normalizeBinColors,
   filterPickupFrequencies,
   filterPickupFrequencyStartWeeks,
+  normalizeDropoffSchedule,
+  filterDropoffScheduleForPickupSchedule,
+  getDropoffDaysForPickupSchedule,
   normalizeBinRules,
   normalizePickupSchedule,
+  isValidDropoffSchedule,
   SEARCH_RADIUS_STEP_MILES,
   type BinId,
   type BinColor,
   type BinColors,
   type BinRuleSelection,
   type BinRules,
+  type DropoffSchedule,
   type PickupScheduleEntry,
   isValidPickupTime,
   isBinId,
@@ -67,6 +73,9 @@ export default function ProfileDetailsScreen() {
   );
   const [pickupSchedule, setPickupSchedule] = useState<PickupScheduleEntry[]>(
     [],
+  );
+  const [dropoffSchedule, setDropoffSchedule] = useState<DropoffSchedule>(
+    DEFAULT_DROPOFF_SCHEDULE,
   );
   const [message, setMessage] = useState('');
   const [profileLoadError, setProfileLoadError] = useState('');
@@ -140,7 +149,7 @@ export default function ProfileDetailsScreen() {
           client
             .from('neighbor_profiles')
             .select(
-              'search_radius_miles, enabled_bins, bin_rules, pickup_schedule, bin_colors',
+              'search_radius_miles, enabled_bins, bin_rules, pickup_schedule, dropoff_schedule, bin_colors',
             )
             .maybeSingle(),
         ]);
@@ -188,25 +197,32 @@ export default function ProfileDetailsScreen() {
           setEnabledBins(storedEnabledBins);
           setBinColors(normalizeBinColors(profile.bin_colors));
           setBinRules(normalizeBinRules(profile.bin_rules));
-          setPickupSchedule(
-            normalizePickupSchedule(profile.pickup_schedule).map((entry) => {
-              const bins = entry.bins.filter((binId) =>
-                storedEnabledBins.includes(binId),
-              );
-              return {
-                ...entry,
+          const storedPickupSchedule = normalizePickupSchedule(
+            profile.pickup_schedule,
+          ).map((entry) => {
+            const bins = entry.bins.filter((binId) =>
+              storedEnabledBins.includes(binId),
+            );
+            return {
+              ...entry,
+              bins,
+              binFrequencies: filterPickupFrequencies(
+                entry.binFrequencies,
                 bins,
-                binFrequencies: filterPickupFrequencies(
-                  entry.binFrequencies,
-                  bins,
-                ),
-                binFrequencyStartWeeks: filterPickupFrequencyStartWeeks(
-                  entry.binFrequencyStartWeeks,
-                  bins,
-                  entry.binFrequencies,
-                ),
-              };
-            }),
+              ),
+              binFrequencyStartWeeks: filterPickupFrequencyStartWeeks(
+                entry.binFrequencyStartWeeks,
+                bins,
+                entry.binFrequencies,
+              ),
+            };
+          });
+          setPickupSchedule(storedPickupSchedule);
+          setDropoffSchedule(
+            filterDropoffScheduleForPickupSchedule(
+              normalizeDropoffSchedule(profile.dropoff_schedule),
+              storedPickupSchedule,
+            ),
           );
         } else {
           setRadiusMiles(DEFAULT_SEARCH_RADIUS_MILES);
@@ -214,6 +230,7 @@ export default function ProfileDetailsScreen() {
           setBinColors(normalizeBinColors(undefined));
           setBinRules(normalizeBinRules(undefined));
           setPickupSchedule([]);
+          setDropoffSchedule([...DEFAULT_DROPOFF_SCHEDULE]);
         }
         setProfileLoadError('');
         setMessage('');
@@ -289,6 +306,16 @@ export default function ProfileDetailsScreen() {
   function updatePickupSchedule(schedule: PickupScheduleEntry[]) {
     setSaved(false);
     setPickupSchedule(schedule);
+    setDropoffSchedule((current) =>
+      filterDropoffScheduleForPickupSchedule(current, schedule),
+    );
+  }
+
+  function updateDropoffSchedule(schedule: DropoffSchedule) {
+    setSaved(false);
+    setDropoffSchedule(
+      filterDropoffScheduleForPickupSchedule(schedule, pickupSchedule),
+    );
   }
 
   const hasCompleteBinSelections =
@@ -305,8 +332,17 @@ export default function ProfileDetailsScreen() {
           (binId) => entry.binFrequencies[binId] !== undefined,
         ),
     );
+  const eligibleDropoffDays = new Set(
+    getDropoffDaysForPickupSchedule(pickupSchedule),
+  );
+  const hasValidDropoffSchedule =
+    dropoffSchedule.every((window) => eligibleDropoffDays.has(window.day)) &&
+    isValidDropoffSchedule(dropoffSchedule);
   const canSave =
-    hasCompleteBinSelections && hasCompletePickupSchedule && !saving;
+    hasCompleteBinSelections &&
+    hasCompletePickupSchedule &&
+    hasValidDropoffSchedule &&
+    !saving;
 
   async function saveProfile() {
     if (!supabase || !session) {
@@ -337,6 +373,10 @@ export default function ProfileDetailsScreen() {
       );
       return;
     }
+    if (!hasValidDropoffSchedule) {
+      setMessage("Set each selected drop-off day's end time later than its start time.");
+      return;
+    }
 
     setSaving(true);
     setMessage('');
@@ -350,6 +390,7 @@ export default function ProfileDetailsScreen() {
           bin_colors: binColors,
           bin_rules: binRules,
           pickup_schedule: pickupSchedule,
+          dropoff_schedule: dropoffSchedule,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'user_id' },
@@ -509,9 +550,11 @@ export default function ProfileDetailsScreen() {
 
             <PickupSchedule
               binColors={binColors}
+              dropoffSchedule={dropoffSchedule}
               enabledBins={enabledBins}
               onChange={updatePickupSchedule}
               onBinColorChange={updateBinColor}
+              onDropoffScheduleChange={updateDropoffSchedule}
               schedule={pickupSchedule}
             />
 
@@ -533,7 +576,8 @@ export default function ProfileDetailsScreen() {
               <Text style={styles.helper}>
                 Choose at least one bin and an accepted item for each selected
                 bin, then choose at least one pickup bin, a time, and a
-                frequency for each selected bin on every pickup day.
+                frequency for each selected bin on every pickup day. Each
+                selected drop-off day also needs an end time after its start.
               </Text>
             )}
             {saved && (
