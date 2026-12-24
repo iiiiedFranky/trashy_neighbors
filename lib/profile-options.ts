@@ -70,6 +70,46 @@ export type PickupScheduleEntry = {
   bins: BinId[];
 };
 
+export type DropoffTimeWindow = {
+  day: PickupDay;
+  startMinute: number;
+  endMinute: number;
+};
+
+export type DropoffSchedule = DropoffTimeWindow[];
+
+export const DEFAULT_DROPOFF_START_MINUTE = 480;
+export const DEFAULT_DROPOFF_END_MINUTE = 1200;
+export const DEFAULT_DROPOFF_SCHEDULE: DropoffSchedule = [];
+
+export function getDropoffDaysForPickupSchedule(
+  schedule: PickupScheduleEntry[],
+): PickupDay[] {
+  const eligibleDays = new Set(
+    schedule.flatMap((entry) => {
+      if (entry.bins.length === 0) {
+        return [];
+      }
+
+      const pickupDayIndex = PICKUP_DAYS.indexOf(entry.day);
+      return [
+        PICKUP_DAYS[
+          (pickupDayIndex + PICKUP_DAYS.length - 1) % PICKUP_DAYS.length
+        ],
+      ];
+    }),
+  );
+  return PICKUP_DAYS.filter((day) => eligibleDays.has(day));
+}
+
+export function filterDropoffScheduleForPickupSchedule(
+  dropoffSchedule: DropoffSchedule,
+  pickupSchedule: PickupScheduleEntry[],
+): DropoffSchedule {
+  const eligibleDays = new Set(getDropoffDaysForPickupSchedule(pickupSchedule));
+  return dropoffSchedule.filter((window) => eligibleDays.has(window.day));
+}
+
 export const PICKUP_FREQUENCY_LABELS: Record<PickupFrequency, string> = {
   every_week: 'Every week',
   every_other_week: 'Every other week',
@@ -219,6 +259,114 @@ export function isPickupDay(value: unknown): value is PickupDay {
     typeof value === 'string' &&
     (PICKUP_DAYS as readonly string[]).includes(value)
   );
+}
+
+export function normalizeDropoffSchedule(value: unknown): DropoffSchedule {
+  const windowsByDay: Partial<Record<PickupDay, DropoffTimeWindow>> = {};
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        continue;
+      }
+
+      const storedWindow = entry as Record<string, unknown>;
+      if (
+        isPickupDay(storedWindow.day) &&
+        windowsByDay[storedWindow.day] === undefined
+      ) {
+        windowsByDay[storedWindow.day] = normalizeDropoffWindow(
+          storedWindow.day,
+          storedWindow.startMinute,
+          storedWindow.endMinute,
+        );
+      }
+    }
+  } else if (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value)
+  ) {
+    const storedSchedule = value as Record<string, unknown>;
+    const storedDays = storedSchedule.days;
+    if (Array.isArray(storedDays)) {
+      for (const day of PICKUP_DAYS) {
+        if (storedDays.includes(day)) {
+          windowsByDay[day] = normalizeDropoffWindow(
+            day,
+            storedSchedule.startMinute,
+            storedSchedule.endMinute,
+          );
+        }
+      }
+    }
+  }
+
+  return PICKUP_DAYS.flatMap((day) =>
+    windowsByDay[day] === undefined ? [] : [windowsByDay[day]],
+  );
+}
+
+export function isValidDropoffSchedule(schedule: DropoffSchedule): boolean {
+  const seenDays = new Set<PickupDay>();
+  return schedule.every((window) => {
+    if (
+      !isPickupDay(window.day) ||
+      seenDays.has(window.day) ||
+      !isDropoffMinute(window.startMinute, 0, 1425) ||
+      !isDropoffMinute(window.endMinute, 15, 1440) ||
+      window.startMinute >= window.endMinute
+    ) {
+      return false;
+    }
+    seenDays.add(window.day);
+    return true;
+  });
+}
+
+function normalizeDropoffWindow(
+  day: PickupDay,
+  startMinute: unknown,
+  endMinute: unknown,
+): DropoffTimeWindow {
+  if (
+    !isDropoffMinute(startMinute, 0, 1425) ||
+    !isDropoffMinute(endMinute, 15, 1440) ||
+    startMinute >= endMinute
+  ) {
+    return {
+      day,
+      startMinute: DEFAULT_DROPOFF_START_MINUTE,
+      endMinute: DEFAULT_DROPOFF_END_MINUTE,
+    };
+  }
+
+  return { day, startMinute, endMinute };
+}
+
+function isDropoffMinute(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= minimum &&
+    value <= maximum &&
+    value % 15 === 0
+  );
+}
+
+export function formatDropoffTime(minute: number): string {
+  if (minute === 1440) {
+    return 'Midnight';
+  }
+
+  const hour = Math.floor(minute / 60);
+  const displayHour = hour % 12 || 12;
+  const displayMinute = String(minute % 60).padStart(2, '0');
+  const period = hour < 12 ? 'AM' : 'PM';
+  return `${displayHour}:${displayMinute} ${period}`;
 }
 
 export function isPickupFrequency(

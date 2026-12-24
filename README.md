@@ -83,6 +83,14 @@ Before testing GPS location capture:
    status separately from availability.
 8. Apply `supabase/migrations/20261220131700_neighbor_profile_bin_colors.sql` to store each bin
    type's selected color.
+9. Apply `supabase/migrations/20261223150000_neighbor_bin_capacity.sql` to store offered bag
+   capacity and provide privacy-preserving nearby bin counts.
+10. Apply `supabase/migrations/20261223193000_neighbor_bin_bag_totals.sql` to total the standard
+    kitchen-bag capacity offered by neighbors for each bin type.
+11. Apply `supabase/migrations/20261224100000_neighbor_dropoff_availability.sql` to store weekly
+    drop-off days and hours and provide privacy-preserving nearby availability.
+12. Apply `supabase/migrations/20261224120000_neighbor_daily_dropoff_windows.sql` to store an
+    independent drop-off window for each selected day.
 
 After confirming email and saving GPS location, users continue to profile preferences. They can
 choose a search radius from 0.05 to 0.25 miles in 0.05-mile increments, select accessible bin types,
@@ -100,6 +108,16 @@ availability setting is migrated to all three individual bins. A navigable month
 shows bin images on scheduled dates. For
 every-other-week pickups, profile preferences choose whether the first collection is in the first
 or second matching weekday occurrence; once-a-month pickups use the first matching weekday.
+The Home screen asks users to confirm each bin-status selection. For every bin type, it shows the
+total standard kitchen trash-bag capacity offered by neighbors within the saved search radius.
+When the user selects “Has Space,” they can enter how many standard kitchen trash bags could fit
+in that bin and press Update to save it; their reported capacity is included in the radius total.
+Nearby totals are aggregate only; individual neighbors and precise locations are not exposed.
+In profile preferences, users can choose the days and an independent start/end time window for
+each day that neighbors may drop off bags, in 15-minute increments. Applying the daily-window
+migration preserves each previously selected day's existing shared window. The Home screen groups
+matching drop-off windows from nearby neighbors who are currently offering bin space. These
+aggregates do not reveal names or exact locations.
 
 The Stripe UI is intentionally disabled. To prepare the future Stripe flow:
 
