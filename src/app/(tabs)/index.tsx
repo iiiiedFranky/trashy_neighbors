@@ -419,16 +419,6 @@ export default function HomeTab() {
         ]);
 
         if (profileResult.error) {
-          if (
-            profileResult.error.code === 'PGRST205' ||
-            profileResult.error.code === '42P01' ||
-            profileResult.error.code === '42703' ||
-            profileResult.error.code === 'PGRST204'
-          ) {
-            throw new Error(
-              'Profile preference storage is not up to date. Apply the migrations listed in README.md, then try again.',
-            );
-          }
           throw new Error(
             `Could not load your profile (${profileResult.error.code}): ${profileResult.error.message}`,
           );
