@@ -44,6 +44,22 @@ type NearbyDropoffAvailability = {
   neighborCount: number;
 };
 
+type BinSpaceMatch = {
+  binId: BinId;
+  matchType: 'exact' | 'split';
+  neederId: string;
+  neederName: string | null;
+  neederBagCount: number;
+  providerAId: string;
+  providerAName: string | null;
+  providerABags: number;
+  providerADistMiles: number;
+  providerBId: string | null;
+  providerBName: string | null;
+  providerBBags: number | null;
+  providerBDistMiles: number | null;
+};
+
 type LoadedProfileState = {
   userId: string;
   attempt: number;
@@ -52,6 +68,7 @@ type LoadedProfileState = {
   needsSpaceBins: BinId[];
   binColors: BinColors;
   hasSpaceBagCounts: Partial<Record<BinId, number>>;
+  needSpaceBagCounts: Partial<Record<BinId, number>>;
   nearbyBagTotals: Record<BinId, number>;
   nearbyAvailableCounts: Record<BinId, number>;
   nearbyTotalsError: string;
@@ -62,6 +79,8 @@ type LoadedProfileState = {
   dropoffSchedule: DropoffSchedule;
   nearbyDropoffAvailability: NearbyDropoffAvailability[];
   nearbyDropoffError: string;
+  binSpaceMatches: BinSpaceMatch[];
+  binSpaceMatchError: string;
   error: string;
 };
 
@@ -201,6 +220,40 @@ type BinStatusSelection = {
   status: 'available' | 'needsSpace';
 };
 
+function parseBinSpaceMatches(value: unknown): BinSpaceMatch[] {
+  if (!Array.isArray(value)) return [];
+  const matches: BinSpaceMatch[] = [];
+  for (const row of value) {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) continue;
+    const r = row as Record<string, unknown>;
+    if (
+      !isBinId(r.bin_id) ||
+      (r.match_type !== 'exact' && r.match_type !== 'split') ||
+      typeof r.needer_id !== 'string' ||
+      typeof r.needer_bag_count !== 'number' ||
+      typeof r.provider_a_id !== 'string' ||
+      typeof r.provider_a_bags !== 'number' ||
+      typeof r.provider_a_dist_miles !== 'number'
+    ) continue;
+    matches.push({
+      binId: r.bin_id,
+      matchType: r.match_type,
+      neederId: r.needer_id,
+      neederName: typeof r.needer_name === 'string' ? r.needer_name : null,
+      neederBagCount: r.needer_bag_count,
+      providerAId: r.provider_a_id,
+      providerAName: typeof r.provider_a_name === 'string' ? r.provider_a_name : null,
+      providerABags: r.provider_a_bags,
+      providerADistMiles: r.provider_a_dist_miles,
+      providerBId: typeof r.provider_b_id === 'string' ? r.provider_b_id : null,
+      providerBName: typeof r.provider_b_name === 'string' ? r.provider_b_name : null,
+      providerBBags: typeof r.provider_b_bags === 'number' ? r.provider_b_bags : null,
+      providerBDistMiles: typeof r.provider_b_dist_miles === 'number' ? r.provider_b_dist_miles : null,
+    });
+  }
+  return matches;
+}
+
 function ProfileBinStatus({ status }: { status: BinSpaceStatus }) {
   return (
     <View
@@ -260,6 +313,12 @@ export default function HomeTab() {
     yard_waste: '',
     recycling: '',
   });
+  const [needSpaceBagCountInputs, setNeedSpaceBagCountInputs] = useState<Record<BinId, string>>({
+    trash: '',
+    yard_waste: '',
+    recycling: '',
+  });
+  const [needSpaceBagCountSaving, setNeedSpaceBagCountSaving] = useState(false);
   const isFocused = useIsFocused();
 
   useEffect(() => {
@@ -345,16 +404,18 @@ export default function HomeTab() {
           nearbyBinsResult,
           nearbyCountsResult,
           nearbyDropoffResult,
+          matchResult,
         ] = await Promise.all([
           profileClient
             .from('neighbor_profiles')
             .select(
-              'available_bins, needs_space_bins, has_space_bag_counts, search_radius_miles, enabled_bins, bin_rules, pickup_schedule, dropoff_schedule, bin_colors',
+              'available_bins, needs_space_bins, has_space_bag_counts, need_space_bag_counts, search_radius_miles, enabled_bins, bin_rules, pickup_schedule, dropoff_schedule, bin_colors',
             )
             .maybeSingle(),
           profileClient.rpc('sum_nearby_bin_bag_totals'),
           profileClient.rpc('count_nearby_available_bins'),
           profileClient.rpc('list_nearby_dropoff_availability'),
+          profileClient.rpc('match_bin_space'),
         ]);
 
         if (profileResult.error) {
@@ -398,10 +459,21 @@ export default function HomeTab() {
               ? 'Nearby drop-off times are unavailable. Apply the drop-off availability migration listed in README.md.'
               : `Could not load nearby drop-off times (${nearbyDropoffResult.error.code}): ${nearbyDropoffResult.error.message}`
             : '';
+          const binSpaceMatchError = matchResult.error
+            ? matchResult.error.code === 'PGRST202' || matchResult.error.code === '42883'
+              ? 'Space matching is unavailable. Apply the bin space matching migration listed in README.md.'
+              : `Could not load space matches (${matchResult.error.code}): ${matchResult.error.message}`
+            : '';
+          const needSpaceBagCounts = parseHasSpaceBagCounts(data?.need_space_bag_counts);
           setBagCountInputs({
             trash: hasSpaceBagCounts.trash?.toString() ?? '',
             yard_waste: hasSpaceBagCounts.yard_waste?.toString() ?? '',
             recycling: hasSpaceBagCounts.recycling?.toString() ?? '',
+          });
+          setNeedSpaceBagCountInputs({
+            trash: needSpaceBagCounts.trash?.toString() ?? '',
+            yard_waste: needSpaceBagCounts.yard_waste?.toString() ?? '',
+            recycling: needSpaceBagCounts.recycling?.toString() ?? '',
           });
           setLoadedProfile({
             userId: profileUserId,
@@ -410,6 +482,7 @@ export default function HomeTab() {
             availableBins,
             needsSpaceBins,
             hasSpaceBagCounts,
+            needSpaceBagCounts,
             nearbyBagTotals: parseNearbyBagTotals(nearbyBinsResult.data),
             nearbyAvailableCounts: parseNearbyAvailableCounts(nearbyCountsResult.data),
             nearbyTotalsError,
@@ -423,6 +496,8 @@ export default function HomeTab() {
               nearbyDropoffResult.data,
             ),
             nearbyDropoffError,
+            binSpaceMatches: parseBinSpaceMatches(matchResult.data),
+            binSpaceMatchError,
             error: '',
           });
         }
@@ -436,6 +511,7 @@ export default function HomeTab() {
             needsSpaceBins: [],
             binColors: normalizeBinColors(undefined),
             hasSpaceBagCounts: {},
+            needSpaceBagCounts: {},
             nearbyBagTotals: {
               trash: 0,
               yard_waste: 0,
@@ -454,6 +530,8 @@ export default function HomeTab() {
             dropoffSchedule: normalizeDropoffSchedule(undefined),
             nearbyDropoffAvailability: [],
             nearbyDropoffError: '',
+            binSpaceMatches: [],
+            binSpaceMatchError: '',
             error:
               error instanceof Error
                 ? error.message
@@ -477,10 +555,11 @@ export default function HomeTab() {
 
     setNearbyRefreshing(true);
     try {
-      const [nearbyBinsResult, nearbyCountsResult, nearbyDropoffResult] = await Promise.all([
+      const [nearbyBinsResult, nearbyCountsResult, nearbyDropoffResult, matchResult] = await Promise.all([
         client.rpc('sum_nearby_bin_bag_totals'),
         client.rpc('count_nearby_available_bins'),
         client.rpc('list_nearby_dropoff_availability'),
+        client.rpc('match_bin_space'),
       ]);
 
       const nearbyTotalsError = nearbyBinsResult.error
@@ -499,6 +578,11 @@ export default function HomeTab() {
           ? 'Nearby drop-off times are unavailable. Apply the drop-off availability migration listed in README.md.'
           : `Could not load nearby drop-off times (${nearbyDropoffResult.error.code}): ${nearbyDropoffResult.error.message}`
         : '';
+      const binSpaceMatchError = matchResult.error
+        ? matchResult.error.code === 'PGRST202' || matchResult.error.code === '42883'
+          ? 'Space matching is unavailable. Apply the bin space matching migration listed in README.md.'
+          : `Could not load space matches (${matchResult.error.code}): ${matchResult.error.message}`
+        : '';
 
       setLoadedProfile((current) =>
         current?.userId === userId && current.attempt === profileLoadAttempt
@@ -511,6 +595,8 @@ export default function HomeTab() {
                 nearbyDropoffResult.data,
               ),
               nearbyDropoffError,
+              binSpaceMatches: parseBinSpaceMatches(matchResult.data),
+              binSpaceMatchError,
             }
           : current,
       );
@@ -678,6 +764,42 @@ export default function HomeTab() {
       }));
     } finally {
       setBagCountSaving(false);
+    }
+  }
+
+  async function saveNeedSpaceBagCount(binId: BinId, value: string) {
+    const client = supabase;
+    if (!client || !userId || !currentProfile) return;
+
+    const trimmed = value.trim();
+    const count = trimmed.length === 0 ? undefined : Number(trimmed);
+    if (trimmed.length > 0 && (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(count as number))) {
+      setMessage('Enter a whole number of standard kitchen trash bags.');
+      setNeedSpaceBagCountInputs((cur) => ({ ...cur, [binId]: currentProfile.needSpaceBagCounts?.[binId]?.toString() ?? '' }));
+      return;
+    }
+
+    const nextCounts = { ...(currentProfile.needSpaceBagCounts ?? {}) };
+    if (count === undefined) { delete nextCounts[binId]; } else { nextCounts[binId] = count as number; }
+
+    setNeedSpaceBagCountSaving(true);
+    setMessage('');
+    try {
+      const { error } = await client.from('neighbor_profiles')
+        .update({ need_space_bag_counts: nextCounts, updated_at: new Date().toISOString() })
+        .eq('user_id', userId);
+      if (error) throw new Error(`Could not save your bag count (${error.code}): ${error.message}`);
+      setLoadedProfile((cur) =>
+        cur?.userId === userId && cur.attempt === profileLoadAttempt
+          ? { ...cur, needSpaceBagCounts: nextCounts }
+          : cur,
+      );
+      void refreshNearbyTotals();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not save your bag count.');
+      setNeedSpaceBagCountInputs((cur) => ({ ...cur, [binId]: currentProfile.needSpaceBagCounts?.[binId]?.toString() ?? '' }));
+    } finally {
+      setNeedSpaceBagCountSaving(false);
     }
   }
 
@@ -900,6 +1022,35 @@ export default function HomeTab() {
                             </View>
                           </>
                         )}
+                        {availableBins.includes(bin.id) && (
+                          <>
+                            <Text style={styles.body}>
+                              How many standard kitchen trash bags do you need to drop off?
+                            </Text>
+                            <View style={styles.bagCountEntry}>
+                              <TextInput
+                                accessibilityLabel={`Bags to drop off for ${bin.label}`}
+                                editable={!needSpaceBagCountSaving}
+                                keyboardType="number-pad"
+                                onChangeText={(text) =>
+                                  setNeedSpaceBagCountInputs((cur) => ({ ...cur, [bin.id]: text.replace(/\D/g, '') }))
+                                }
+                                placeholder="Number of bags"
+                                returnKeyType="done"
+                                style={[styles.bagCountInput, styles.bagCountField]}
+                                value={needSpaceBagCountInputs[bin.id]}
+                              />
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={needSpaceBagCountSaving}
+                                onPress={() => void saveNeedSpaceBagCount(bin.id, needSpaceBagCountInputs[bin.id])}
+                                style={styles.bagCountUpdateButton}
+                              >
+                                <Text style={styles.bagCountUpdateText}>Update</Text>
+                              </Pressable>
+                            </View>
+                          </>
+                        )}
                       </View>
                     );
                   })}
@@ -908,6 +1059,58 @@ export default function HomeTab() {
                     radius who marked Has Space, plus your reported capacity
                     when you select Has Space. Only aggregate totals are shown.
                   </Text>
+                  {profileForDisplay.binSpaceMatchError ? (
+                    <Text accessibilityRole="alert" style={styles.message}>
+                      {profileForDisplay.binSpaceMatchError}
+                    </Text>
+                  ) : profileForDisplay.binSpaceMatches.length > 0 && (
+                    <>
+                      <Text style={styles.preferenceLabel}>Your matches</Text>
+                      {BIN_CATALOG.map((bin) => {
+                        const matches = profileForDisplay.binSpaceMatches.filter((m) => m.binId === bin.id);
+                        if (matches.length === 0) return null;
+                        return (
+                          <View key={bin.id} style={styles.matchSection}>
+                            <Text style={styles.preferenceValue}>{bin.label}</Text>
+                            {matches.map((match, i) => {
+                              const iAmNeeder = match.neederId === userId;
+                              return (
+                                <View key={i} style={styles.matchCard}>
+                                  <View style={styles.matchBadgeRow}>
+                                    <View style={[styles.matchBadge, match.matchType === 'exact' ? styles.matchBadgeExact : styles.matchBadgeSplit]}>
+                                      <Text style={styles.matchBadgeText}>
+                                        {match.matchType === 'exact' ? 'Exact match' : 'Split match'}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <Text style={styles.matchPartner}>
+                                    {iAmNeeder ? '📦 You need' : '🗑 You have'}{' '}
+                                    {iAmNeeder ? match.neederBagCount : match.providerABags} bag{(iAmNeeder ? match.neederBagCount : match.providerABags) === 1 ? '' : 's'}
+                                  </Text>
+                                  {iAmNeeder ? (
+                                    <>
+                                      <Text style={styles.matchPartner}>
+                                        🗑 {match.providerAName ?? 'Neighbor'} — {match.providerADistMiles.toFixed(2)} mi · {match.providerABags} bag{match.providerABags === 1 ? '' : 's'} of space
+                                      </Text>
+                                      {match.providerBId !== null && (
+                                        <Text style={styles.matchPartner}>
+                                          🗑 {match.providerBName ?? 'Neighbor'} — {match.providerBDistMiles?.toFixed(2)} mi · {match.providerBBags} bag{match.providerBBags === 1 ? '' : 's'} of space
+                                        </Text>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <Text style={styles.matchPartner}>
+                                      📦 {match.neederName ?? 'Neighbor'} — {match.providerADistMiles.toFixed(2)} mi · needs {match.neederBagCount} bag{match.neederBagCount === 1 ? '' : 's'}
+                                    </Text>
+                                  )}
+                                </View>
+                              );
+                            })}
+                          </View>
+                        );
+                      })}
+                    </>
+                  )}
                 </View>
 
                 <View style={styles.card}>
@@ -1511,4 +1714,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
+  matchSection: { gap: 8, paddingTop: 4 },
+  matchCard: { backgroundColor: '#F0F5F1', borderColor: '#C5D4C8', borderRadius: 12, borderWidth: 1, gap: 6, padding: 12 },
+  matchBadgeRow: { flexDirection: 'row' },
+  matchBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
+  matchBadgeExact: { backgroundColor: '#166534' },
+  matchBadgeSplit: { backgroundColor: '#1E40AF' },
+  matchBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  matchPartner: { color: '#1C2B21', fontSize: 13, lineHeight: 19 },
 });

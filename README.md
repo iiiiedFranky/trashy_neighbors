@@ -91,6 +91,8 @@ Before testing GPS location capture:
     drop-off days and hours and provide privacy-preserving nearby availability.
 12. Apply `supabase/migrations/20261224120000_neighbor_daily_dropoff_windows.sql` to store an
     independent drop-off window for each selected day.
+13. Apply `supabase/migrations/20261224200000_bin_space_matching.sql` to enable display names,
+    need-space bag counts, and the `match_bin_space` function.
 
 After confirming email and saving GPS location, users continue to profile preferences. They can
 choose a search radius from 0.05 to 0.25 miles in 0.05-mile increments, select accessible bin types,

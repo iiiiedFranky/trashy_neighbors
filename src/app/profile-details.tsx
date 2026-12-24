@@ -1,40 +1,40 @@
 import Slider from '@react-native-community/slider';
+import type { Session } from '@supabase/supabase-js';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { Session } from '@supabase/supabase-js';
 
 import { BinSettings } from '@/components/bin-settings';
 import { PickupSchedule } from '@/components/pickup-schedule';
 import { RadiusNeighborhoodMap } from '@/components/radius-neighborhood-map';
-import { supabase } from '../../lib/supabase';
 import {
   BIN_CATALOG,
   DEFAULT_DROPOFF_SCHEDULE,
   DEFAULT_SEARCH_RADIUS_MILES,
+  filterDropoffScheduleForPickupSchedule,
+  filterPickupFrequencies,
+  filterPickupFrequencyStartWeeks,
+  getDropoffDaysForPickupSchedule,
+  isBinId,
+  isValidDropoffSchedule,
+  isValidPickupTime,
   MAX_SEARCH_RADIUS_MILES,
   MIN_SEARCH_RADIUS_MILES,
   normalizeBinColors,
-  filterPickupFrequencies,
-  filterPickupFrequencyStartWeeks,
-  normalizeDropoffSchedule,
-  filterDropoffScheduleForPickupSchedule,
-  getDropoffDaysForPickupSchedule,
   normalizeBinRules,
+  normalizeDropoffSchedule,
   normalizePickupSchedule,
-  isValidDropoffSchedule,
   SEARCH_RADIUS_STEP_MILES,
-  type BinId,
   type BinColor,
   type BinColors,
-  type BinRuleSelection,
+  type BinId,
   type BinRules,
+  type BinRuleSelection,
   type DropoffSchedule,
   type PickupScheduleEntry,
-  isValidPickupTime,
-  isBinId,
 } from '../../lib/profile-options';
+import { supabase } from '../../lib/supabase';
 
 function normalizeRadius(value: number) {
   const stepped =
@@ -77,6 +77,9 @@ export default function ProfileDetailsScreen() {
   const [dropoffSchedule, setDropoffSchedule] = useState<DropoffSchedule>(
     DEFAULT_DROPOFF_SCHEDULE,
   );
+  const [displayName, setDisplayName] = useState('');
+  const [displayNameSaving, setDisplayNameSaving] = useState(false);
+  const [displayNameSaved, setDisplayNameSaved] = useState(false);
   const [message, setMessage] = useState('');
   const [profileLoadError, setProfileLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -141,7 +144,7 @@ export default function ProfileDetailsScreen() {
       client: NonNullable<typeof supabase>,
     ) {
       try {
-        const [locationResult, profileResult] = await Promise.all([
+        const [locationResult, profileResult, displayNameResult] = await Promise.all([
           client
             .from('account_locations')
             .select('user_id')
@@ -151,6 +154,10 @@ export default function ProfileDetailsScreen() {
             .select(
               'search_radius_miles, enabled_bins, bin_rules, pickup_schedule, dropoff_schedule, bin_colors',
             )
+            .maybeSingle(),
+          client
+            .from('neighbor_display_names')
+            .select('display_name')
             .maybeSingle(),
         ]);
 
@@ -231,6 +238,13 @@ export default function ProfileDetailsScreen() {
           setBinRules(normalizeBinRules(undefined));
           setPickupSchedule([]);
           setDropoffSchedule([...DEFAULT_DROPOFF_SCHEDULE]);
+        }
+        if (
+          !displayNameResult.error &&
+          displayNameResult.data &&
+          typeof displayNameResult.data.display_name === 'string'
+        ) {
+          setDisplayName(displayNameResult.data.display_name);
         }
         setProfileLoadError('');
         setMessage('');
@@ -343,6 +357,37 @@ export default function ProfileDetailsScreen() {
     hasCompletePickupSchedule &&
     hasValidDropoffSchedule &&
     !saving;
+
+  async function saveDisplayName() {
+    if (!supabase || !session) return;
+    const trimmed = displayName.trim();
+    if (trimmed.length < 2) {
+      setMessage('Display name must be at least 2 characters.');
+      return;
+    }
+    if (trimmed.length > 40) {
+      setMessage('Display name must be 40 characters or fewer.');
+      return;
+    }
+    setDisplayNameSaving(true);
+    setMessage('');
+    setDisplayNameSaved(false);
+    try {
+      const { error } = await supabase
+        .from('neighbor_display_names')
+        .upsert(
+          { user_id: session.user.id, display_name: trimmed, updated_at: new Date().toISOString() },
+          { onConflict: 'user_id' },
+        );
+      if (error) throw new Error(`Could not save display name (${error.code}): ${error.message}`);
+      setDisplayName(trimmed);
+      setDisplayNameSaved(true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not save display name.');
+    } finally {
+      setDisplayNameSaving(false);
+    }
+  }
 
   async function saveProfile() {
     if (!supabase || !session) {
@@ -487,6 +532,46 @@ export default function ProfileDetailsScreen() {
           </View>
         ) : (
           <>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Your display name</Text>
+              <Text style={styles.body}>
+                This name is shown to neighbors you are matched with for bin
+                space. It is not visible to anyone else.
+              </Text>
+              <TextInput
+                accessibilityLabel="Display name"
+                autoCapitalize="words"
+                autoCorrect={false}
+                editable={!displayNameSaving}
+                maxLength={40}
+                onChangeText={(text) => {
+                  setDisplayName(text);
+                  setDisplayNameSaved(false);
+                }}
+                placeholder="Your name"
+                returnKeyType="done"
+                style={styles.textInput}
+                value={displayName}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: displayNameSaving || displayName.trim().length < 2 }}
+                disabled={displayNameSaving || displayName.trim().length < 2}
+                onPress={saveDisplayName}
+                style={[
+                  styles.secondaryButton,
+                  (displayNameSaving || displayName.trim().length < 2) && styles.disabledButton,
+                ]}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  {displayNameSaving ? 'Saving…' : 'Save display name'}
+                </Text>
+              </Pressable>
+              {displayNameSaved && (
+                <Text style={styles.success}>Display name saved.</Text>
+              )}
+            </View>
+
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Your search radius</Text>
               <Text style={styles.radiusValue}>
@@ -700,5 +785,28 @@ const styles = StyleSheet.create({
     color: '#9A3328',
     fontSize: 14,
     lineHeight: 20,
+  },
+  textInput: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#C9D3C8',
+    borderRadius: 10,
+    borderWidth: 1,
+    color: '#1C2B21',
+    fontSize: 16,
+    minHeight: 48,
+    paddingHorizontal: 14,
+  },
+  secondaryButton: {
+    alignItems: 'center',
+    borderColor: '#315E3C',
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  secondaryButtonText: {
+    color: '#315E3C',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });
