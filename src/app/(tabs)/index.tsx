@@ -848,12 +848,7 @@ export default function HomeTab() {
                             <Text style={styles.body}>
                               Bags of space available:{' '}
                               <Text style={styles.nearbyCount}>
-                                {profileForDisplay.nearbyBagTotals[bin.id] +
-                                  (hasSpace
-                                    ? (profileForDisplay.hasSpaceBagCounts[
-                                        bin.id
-                                      ] ?? 0)
-                                    : 0)}
+                                {profileForDisplay.nearbyBagTotals[bin.id]}
                               </Text>
                             </Text>
                           </>

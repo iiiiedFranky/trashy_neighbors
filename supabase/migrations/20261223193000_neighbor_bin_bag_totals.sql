@@ -30,8 +30,7 @@ as $$
   from bin_types
   cross join current_profile
   left join public.neighbor_profiles as nearby_profile
-    on nearby_profile.user_id <> current_profile.user_id
-    and bin_types.bin_id = any(nearby_profile.needs_space_bins)
+    on bin_types.bin_id = any(nearby_profile.needs_space_bins)
     and jsonb_typeof(
       nearby_profile.has_space_bag_counts -> bin_types.bin_id
     ) = 'number'
