@@ -3,37 +3,37 @@ import { Link, router, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import {
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    View,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BinIllustration } from '@/components/bin-illustration';
 import { PickupCalendar } from '@/components/pickup-calendar';
 import {
-    BIN_CATALOG,
-    PICKUP_DAYS,
-    PICKUP_DAY_LABELS,
-    PICKUP_FREQUENCY_LABELS,
-    formatDropoffTime,
-    isBinId,
-    isPickupDay,
-    normalizeBinColors,
-    normalizeBinRules,
-    normalizeDropoffSchedule,
-    normalizePickupSchedule,
-    type BinColors,
-    type BinId,
-    type BinRules,
-    type DropoffSchedule,
-    type PickupDay,
-    type PickupScheduleEntry,
+  BIN_CATALOG,
+  PICKUP_DAYS,
+  PICKUP_DAY_LABELS,
+  PICKUP_FREQUENCY_LABELS,
+  formatDropoffTime,
+  isBinId,
+  isPickupDay,
+  normalizeBinColors,
+  normalizeBinRules,
+  normalizeDropoffSchedule,
+  normalizePickupSchedule,
+  type BinColors,
+  type BinId,
+  type BinRules,
+  type DropoffSchedule,
+  type PickupDay,
+  type PickupScheduleEntry,
 } from '../../../lib/profile-options';
 import { supabase } from '../../../lib/supabase';
 
@@ -53,6 +53,7 @@ type LoadedProfileState = {
   binColors: BinColors;
   hasSpaceBagCounts: Partial<Record<BinId, number>>;
   nearbyBagTotals: Record<BinId, number>;
+  nearbyAvailableCounts: Record<BinId, number>;
   nearbyTotalsError: string;
   searchRadiusMiles: number | null;
   enabledBins: BinId[];
@@ -114,6 +115,35 @@ function parseNearbyBagTotals(value: unknown): Record<BinId, number> {
         typeof item.total_bags === 'string')
     ) {
       const count = Number(item.total_bags);
+      if (Number.isSafeInteger(count) && count >= 0) {
+        counts[item.bin_id] = count;
+      }
+    }
+  }
+  return counts;
+}
+
+function parseNearbyAvailableCounts(value: unknown): Record<BinId, number> {
+  const counts: Record<BinId, number> = {
+    trash: 0,
+    yard_waste: 0,
+    recycling: 0,
+  };
+  if (!Array.isArray(value)) {
+    return counts;
+  }
+
+  for (const row of value) {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      continue;
+    }
+    const item = row as Record<string, unknown>;
+    if (
+      isBinId(item.bin_id) &&
+      (typeof item.available_count === 'number' ||
+        typeof item.available_count === 'string')
+    ) {
+      const count = Number(item.available_count);
       if (Number.isSafeInteger(count) && count >= 0) {
         counts[item.bin_id] = count;
       }
@@ -313,6 +343,7 @@ export default function HomeTab() {
         const [
           profileResult,
           nearbyBinsResult,
+          nearbyCountsResult,
           nearbyDropoffResult,
         ] = await Promise.all([
           profileClient
@@ -322,6 +353,7 @@ export default function HomeTab() {
             )
             .maybeSingle(),
           profileClient.rpc('sum_nearby_bin_bag_totals'),
+          profileClient.rpc('count_nearby_available_bins'),
           profileClient.rpc('list_nearby_dropoff_availability'),
         ]);
 
@@ -355,6 +387,10 @@ export default function HomeTab() {
               nearbyBinsResult.error.code === '42883'
               ? 'Nearby bag totals are unavailable. Apply the nearby bin totals migration listed in README.md.'
               : `Could not load nearby bag totals (${nearbyBinsResult.error.code}): ${nearbyBinsResult.error.message}`
+            : nearbyCountsResult.error &&
+              nearbyCountsResult.error.code !== 'PGRST202' &&
+              nearbyCountsResult.error.code !== '42883'
+            ? `Could not load nearby availability (${nearbyCountsResult.error.code}): ${nearbyCountsResult.error.message}`
             : '';
           const nearbyDropoffError = nearbyDropoffResult.error
             ? nearbyDropoffResult.error.code === 'PGRST202' ||
@@ -375,6 +411,7 @@ export default function HomeTab() {
             needsSpaceBins,
             hasSpaceBagCounts,
             nearbyBagTotals: parseNearbyBagTotals(nearbyBinsResult.data),
+            nearbyAvailableCounts: parseNearbyAvailableCounts(nearbyCountsResult.data),
             nearbyTotalsError,
             binColors: normalizeBinColors(data?.bin_colors),
             searchRadiusMiles: parseSearchRadius(data?.search_radius_miles),
@@ -400,6 +437,11 @@ export default function HomeTab() {
             binColors: normalizeBinColors(undefined),
             hasSpaceBagCounts: {},
             nearbyBagTotals: {
+              trash: 0,
+              yard_waste: 0,
+              recycling: 0,
+            },
+            nearbyAvailableCounts: {
               trash: 0,
               yard_waste: 0,
               recycling: 0,
@@ -435,8 +477,9 @@ export default function HomeTab() {
 
     setNearbyRefreshing(true);
     try {
-      const [nearbyBinsResult, nearbyDropoffResult] = await Promise.all([
+      const [nearbyBinsResult, nearbyCountsResult, nearbyDropoffResult] = await Promise.all([
         client.rpc('sum_nearby_bin_bag_totals'),
+        client.rpc('count_nearby_available_bins'),
         client.rpc('list_nearby_dropoff_availability'),
       ]);
 
@@ -445,6 +488,10 @@ export default function HomeTab() {
           nearbyBinsResult.error.code === '42883'
           ? 'Nearby bag totals are unavailable. Apply the nearby bin totals migration listed in README.md.'
           : `Could not load nearby bag totals (${nearbyBinsResult.error.code}): ${nearbyBinsResult.error.message}`
+        : nearbyCountsResult.error &&
+          nearbyCountsResult.error.code !== 'PGRST202' &&
+          nearbyCountsResult.error.code !== '42883'
+        ? `Could not load nearby availability (${nearbyCountsResult.error.code}): ${nearbyCountsResult.error.message}`
         : '';
       const nearbyDropoffError = nearbyDropoffResult.error
         ? nearbyDropoffResult.error.code === 'PGRST202' ||
@@ -458,6 +505,7 @@ export default function HomeTab() {
           ? {
               ...current,
               nearbyBagTotals: parseNearbyBagTotals(nearbyBinsResult.data),
+              nearbyAvailableCounts: parseNearbyAvailableCounts(nearbyCountsResult.data),
               nearbyTotalsError,
               nearbyDropoffAvailability: parseNearbyDropoffAvailability(
                 nearbyDropoffResult.data,
@@ -788,19 +836,25 @@ export default function HomeTab() {
                         ) : (
                           <>
                             <Text style={styles.body}>
-                              Standard trash bags available within{' '}
+                              Neighbors with space within{' '}
                               {profileForDisplay.searchRadiusMiles?.toFixed(
                                 2,
                               ) ?? 'your selected'}{' '}
-                              mi:
+                              mi:{' '}
+                              <Text style={styles.nearbyCount}>
+                                {profileForDisplay.nearbyAvailableCounts[bin.id]}
+                              </Text>
                             </Text>
-                            <Text style={styles.nearbyCount}>
-                              {profileForDisplay.nearbyBagTotals[bin.id] +
-                                (hasSpace
-                                  ? (profileForDisplay.hasSpaceBagCounts[
-                                      bin.id
-                                    ] ?? 0)
-                                  : 0)}
+                            <Text style={styles.body}>
+                              Bags of space available:{' '}
+                              <Text style={styles.nearbyCount}>
+                                {profileForDisplay.nearbyBagTotals[bin.id] +
+                                  (hasSpace
+                                    ? (profileForDisplay.hasSpaceBagCounts[
+                                        bin.id
+                                      ] ?? 0)
+                                    : 0)}
+                              </Text>
                             </Text>
                           </>
                         )}
@@ -1196,7 +1250,7 @@ const styles = StyleSheet.create({
   },
   nearbyCount: {
     color: '#315E3C',
-    fontSize: 28,
+    fontSize: 16,
     fontWeight: '800',
   },
   refreshButtonText: {
